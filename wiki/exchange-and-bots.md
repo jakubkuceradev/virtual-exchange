@@ -54,8 +54,11 @@ block the [first vertical slice](/development-priorities.md).
 
 Bots will populate the order book and try to steer prices toward realistic
 behavior through trading. Planned roles are market makers, speculators, retail
-traders, and whales. Strategies and special authentication details belong in a
-separate private repository.
+traders, and whales. Strategies, special authentication details, and the
+unpublished price model that decides where prices should go belong in the
+private `virtual-exchange-market` repository. Keeping the price model with the
+bots is the current default; a separate repository remains possible if access
+needs to differ.
 
 Bots obey essentially the same trading rules as participants, with effectively
 unlimited money as the main exception. How this funding is represented, whether

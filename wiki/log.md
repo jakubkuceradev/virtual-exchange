@@ -1,5 +1,9 @@
 # Wiki Update Log
 
+## 2026-11-09
+
+* **Private market repository**: Created private `virtual-exchange-market` for the bot population, bot authentication details, and the unpublished price model. The price model stays with the bots unless access needs diverge.
+
 ## 2026-11-07
 
 * **Deployment target**: Planned GHCR-published ARM64 images (exchange, website with same-origin API/WebSocket forwarding, website backend) run by Compose on the shared VM behind Caddy and Cloudflare. `main` pushes publish `:main`; manual runs publish branch tags for test deploys. VM pulls stay manual.

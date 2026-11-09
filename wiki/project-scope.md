@@ -16,8 +16,9 @@ exposure. The broader scope includes the exchange, API, accounts, market data,
 competition, and participant-facing capabilities; detailed interfaces remain
 undefined.
 
-A separate private repository will contain simulated bots and their special
-authentication details. See [Exchange and bots](/exchange-and-bots.md).
+The private `virtual-exchange-market` repository
+(github.com/jakubkuceradev/virtual-exchange-market) will contain simulated bots,
+their special authentication details, and the unpublished price model. See [Exchange and bots](/exchange-and-bots.md).
 
 The runnable exchange lives in exchange/. The website backend is a separate
 health-only application; website/frontend/ remains a placeholder. Competition belongs to the website
