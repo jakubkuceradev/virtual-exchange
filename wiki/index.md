@@ -8,21 +8,25 @@ Project scope, development priorities, and requirements maintained here; the REA
 
 ## Project knowledge
 
-- [Public interfaces](public-interfaces.md) — Experimental exchange/website contracts, public types, and current status.
-- [Authentication](authentication.md) — Implemented API-token branch, remaining trading integration, and possible later email delivery.
-- [Funded trading slice](trading-slice.md) — Funding/reservation/settlement rules, REST operations, and live WebSocket scope.
-- [Development setup](development.md) — Exchange/backend startup, current versions, checks, containers, and planned VM deployment.
+- [Funded trading](/trading-slice.md) — Funded REST trading, account observations, live observations, recovery, and restart rules.
+- [Persistence](/persistence.md) — Durable SQLite commits, crash recovery, configuration-versus-store rules, and store lifecycle.
+- [Market news](/market-news.md) — Published news items, publish_news grant, list and channel recovery, website News view.
+- [Authentication](/authentication.md) — Configured bearer tokens, identity endpoint, grants, restart lifecycle, and possible later email delivery.
+- [Public interfaces](public-interfaces.md) — Experimental contracts, public types, current status, live/mock frontend modes, exchange proxy routing, and frontend stack.
+- [Development setup](development.md) — Exchange/backend startup, live/mock frontend, cross-machine LAN use, checks, and containers.
+- [Deployment images](/deployment.md) — Runtime contract of the three images, `/exchange` forwarding, and GHCR publishing.
 - [Visual overview](overview.html) — Dark visual document with module interactions and the first vertical slice.
 - [Development dependencies](dependencies.html) — Proposed parallel work areas, dependency strengths, and contract gates.
 - [Project scope](project-scope.md) — Purpose, public/private boundaries, conceptual responsibilities, and current status.
-- [Development priorities](development-priorities.md) — First in-memory trading slice, restart scope, and unresolved rules.
+- [Matching core](/matching-core.md) — Live limit book, decrement-and-cancel, identities, and verification.
+- [Development priorities](development-priorities.md) — Vertical slices, the first trading flow, and deferred milestones.
 - [Exchange and bots](exchange-and-bots.md) — Coinbase technical reference, fictional assets, API expectations, and bot rules.
-- [Exchange tradeoffs](exchange-tradeoffs.md) — Original realism/complexity recommendations; accepted rules live in development priorities.
+- [Exchange tradeoffs](exchange-tradeoffs.md) — Original realism/complexity recommendations; accepted rules live in the matching, trading, and persistence pages.
 - [Coinbase reference comparison](coinbase-reference.md) — Adopted behavioral alignment, authentication exception, and evidence limits.
 - [Architecture principles](architecture-principles.md) — Agreed public boundaries and principles for independent change.
-- [Competition](competition.md) — Continuous accounts, period rankings, and undecided scoring rules.
-- [Participant website](website.md) — Dashboard/trading requirements, HTML designs, frontend foundation status, and live-integration gaps.
-- [Live website integration](website-exchange-integration.md) — Browser authentication, live trading scope, recovery, and delivery on a combined integration branch.
+- [Competition](competition.md) — Return metric, time-weighted mark, Prague calendar periods, baselines, eligibility and frozen standings.
+- [Participant website](website.md) — Dashboard/trading requirements, HTML designs, and implementation status.
+- [Live website integration](website-exchange-integration.md) — Browser authentication, live trading scope, recovery, and acceptance.
 
 ## System
 

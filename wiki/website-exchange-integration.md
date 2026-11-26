@@ -10,6 +10,10 @@ REST/WebSocket interfaces so that two people can each launch the website and tra
 against each other on one shared exchange. It does not expand either branch's
 original implementation scope.
 
+Status: implemented; the `frontend-live` CI job runs the live acceptance suite.
+Valuation, performance history and rankings, listed as separate below, have
+since been added through the website backend ([competition](/competition.md)).
+
 ## Agreed scope
 
 - Connect using an existing API token and show authenticated identity.

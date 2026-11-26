@@ -95,8 +95,8 @@ standing equal prominence through current rank, nearby competitors, and a
 leaderboard with continuous, weekly, monthly, and yearly views.
 
 These are confirmed presentation requirements. Valuation, profit baselines,
-ranking formulas, and period boundaries remain provisional; illustrative mock
-values do not establish competition rules.
+ranking formulas, and period boundaries are decided in
+[competition](/competition.md); illustrative mock values do not establish them.
 
 ## Responsive design
 
@@ -106,17 +106,14 @@ and section ordering remain open.
 
 ## Open questions
 
-- Valuation, profit baselines, scoring, eligibility, and period boundaries.
 - Whether an anonymous market-wide trade feed belongs in a later iteration.
 - Production joining, account access, credentials, and public/guest access.
 
 Exact layout, chart ranges, order-book depth, and mock feedback can be refined
 during design review without settling production policies.
 
-The main checkout's frontend remains a placeholder. In the dedicated website
-worktree, `feat/website-frontend` at inspected commit `d664f79` contains a
-React/TypeScript/Vite foundation with unstyled Mantine and a sample-data account
-overview. Approved four-view HTML mocks are retained under `design/`; conversion
-of the complete trading view and live exchange integration remain work. The
-website backend in that branch is still health-only. These are branch-specific
-observations, not a claim that the full website is implemented on main.
+Status: the four views and a News view are implemented in React and run live
+against the exchange by default, with a `--mode mock` fixture demo; rankings and
+performance come from the website backend. The approved HTML mocks remain under
+`design/`. See [public interfaces](/public-interfaces.md) and
+[live website integration](/website-exchange-integration.md).

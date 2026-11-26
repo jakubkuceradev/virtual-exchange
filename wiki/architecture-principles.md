@@ -6,39 +6,35 @@ title: Public Module Boundaries
 # Public module boundaries
 
 The agreed scaffold separates exchange/ from website/backend/ and
-website/frontend/. It outlines public interfaces and leaves implementation
-modules undefined. See [public interfaces](/public-interfaces.md) for contracts
-and [development setup](/development.md) for source locations.
+website/frontend/. It outlines public interfaces; the internal matching
+implementation is described in [matching core](/matching-core.md). See
+[public interfaces](/public-interfaces.md) for contracts and
+[development setup](/development.md) for source locations.
 
 ## Deep exchange boundary
 
 Callers request complete order operations. The exchange will own validation,
 command ordering, matching, reservations, settlement, durable acceptance, and
 retry behavior behind that boundary. HTTP handlers must not coordinate private
-reserve/match/settle/save steps. Public placeholders describe these expectations;
-they implement none of this trading behavior yet.
+reserve/match/settle/save steps. The app-owned Exchange implements funded in-process operations through a private
+candidate commit boundary and commits each candidate durably to its SQLite store
+before responding; see [persistence](/persistence.md).
 
 Order state, balances, and executions must eventually be committed consistently
 before success. Merely sharing a process does not establish atomicity. Storage,
 recovery, and event delivery require a later behavioral design.
 
-For the [first development milestone](/development-priorities.md), in-memory
-state that resets on restart is explicitly acceptable. Success in that milestone
-does not promise crash durability. Order operations must still leave orders,
-balances, and executions consistent during the running process.
+## Matching and account integration
 
-## Matching and accounts
-
-The matching core can be developed independently of accounts. It accepts orders
-whose funding has already been validated and reserved by its eventual caller;
-matching does not inspect balances. Matching outcomes supply the information
-account logic needs for settlement and reservation releases. These are separate
-responsibilities connected by a narrow contract, not independent financial
-operations. The complete trading operation must coordinate their effects.
-
-The first milestone tests matching with supplied orders and no account system;
-account integration follows in stacked PRs. This is an internal component
-boundary, not a new participant-facing API for bypassing funding checks.
+The matching core owns book validation, matching, and cancellation independently
+of balances. Future complete trading operations must validate and reserve funds
+before matching, then consistently settle executions and release reservations.
+HTTP handlers must not coordinate these private steps. The first milestone is
+in-memory, resets on restart, and tests supplied eligible orders directly;
+the funded integration now coordinates candidate account/matching state before
+publishing it. [Persistence](/persistence.md) adds crash durability behind the
+same boundary. Matching is an internal component boundary, not a
+participant-facing API for bypassing funding checks.
 
 ## Independent changes
 
@@ -57,8 +53,11 @@ There is no shared ORM/domain library or service framework in this scaffold.
 
 Each application owns its eventual dependencies, tests, and build configuration.
 Exchange and website backend have independent runnable health scaffolds today;
-frontend has no selected stack. Keep backend behavior minimal and defer frontend stack and domain schemas
-until callers need them. Public interfaces can grow into deep modules without prescribing internal
+frontend owns a four-view React/TypeScript/Vite preview with headless Mantine
+and custom CSS Modules. Typed in-memory state owns mock order/credential
+transitions; React renders snapshots. The approved HTML reference remains
+independent. Production integration and competition calculations are deferred. Keep backend behavior minimal and defer production domain
+schemas until callers need them. Public interfaces can grow into deep modules without prescribing internal
 classes, folders, or separate deployments.
 
 Each policy needs one authoritative owner. Reconsider a split if implementation
