@@ -22,6 +22,7 @@ Project scope, development priorities, and requirements maintained here; the REA
 - [Architecture principles](architecture-principles.md) — Agreed public boundaries and principles for independent change.
 - [Competition](competition.md) — Continuous accounts, period rankings, and undecided scoring rules.
 - [Participant website](website.md) — Dashboard/trading requirements, HTML designs, frontend foundation status, and live-integration gaps.
+- [Hyperliquid market data](hyperliquid-market-data.md) — Observed `l2`/`l2Book` channel facts and the checked diff-based order book stream.
 - [Live website integration](website-exchange-integration.md) — Browser authentication, live trading scope, recovery, and delivery on a combined integration branch.
 
 ## System
