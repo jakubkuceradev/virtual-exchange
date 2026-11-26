@@ -1,0 +1,26 @@
+services:
+  redis:
+    image: redis:7
+    user: "1000:1000"
+    command: >
+      redis-server
+      --port 0
+      --unixsocket /sockets/redis.sock
+      --unixsocketperm 770
+      --save ""
+      --appendonly no
+    volumes:
+      - /home/vinogradowvw/sockets:/sockets
+    network_mode: none
+
+  # app:
+  #   build: .
+  #   volumes:
+  #     - redis-sock:/sockets
+
+volumes:
+  redis-sock:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
