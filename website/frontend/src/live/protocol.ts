@@ -88,6 +88,8 @@ export class Assembler {
   private snapshotPayload: unknown;
 
   private readonly channels: readonly string[];
+  /** The subscription's book channel (`book:<instrument_id>`), if any. */
+  private readonly bookChannel: string | undefined;
 
   constructor(
     channels: readonly string[],
@@ -96,7 +98,8 @@ export class Assembler {
   ) {
     this.channels = channels;
     this.processId = knownProcess;
-    this.snapshot = channels.includes('book') ? 'pending' : 'done';
+    this.bookChannel = channels.find((channel) => channel.startsWith('book:'));
+    this.snapshot = this.bookChannel ? 'pending' : 'done';
   }
 
   /** Feed one text frame; returns the complete events it finishes (zero or one). */
@@ -176,7 +179,7 @@ export class Assembler {
     const last = this.sequences.get(head.channel);
     if (last === undefined)
       throw new StreamBroken(`Unsubscribed channel ${head.channel}`);
-    if (head.channel === 'book' && this.snapshot !== 'done') {
+    if (head.channel === this.bookChannel && this.snapshot !== 'done') {
       if (head.sequence !== last)
         throw new StreamBroken('Snapshot sequence mismatch');
       if (head.type === 'snapshot_start' && this.snapshot === 'pending') {
@@ -195,7 +198,7 @@ export class Assembler {
         this.snapshot = 'done';
         const result: StreamEvent = {
           kind: 'snapshot',
-          channel: 'book',
+          channel: head.channel,
           commitId: head.commitId,
           payload: this.snapshotPayload,
         };

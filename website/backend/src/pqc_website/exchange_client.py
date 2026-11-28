@@ -27,9 +27,18 @@ class AccountRow:
     account_id: str
     funded: bool
     created_at: datetime
-    cash: Decimal
-    asset: Decimal
+    #: Every asset's total, reserved amounts included.
+    totals: dict[str, Decimal]
     fill_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class Market:
+    """One instrument the exchange lists: the asset it prices, and in what."""
+
+    instrument_id: str
+    base_asset: str
+    quote_asset: str
 
 
 class ExchangeClient:
@@ -63,8 +72,7 @@ class ExchangeClient:
                     row["account_id"],
                     row["funding"] == "funded",
                     datetime.fromisoformat(row["created_at"]),
-                    Decimal(row["cash"]),
-                    Decimal(row["asset"]),
+                    {asset: Decimal(total) for asset, total in row["totals"].items()},
                     int(row["fill_count"]),
                 )
                 for row in body["data"]
@@ -72,15 +80,40 @@ class ExchangeClient:
         except (KeyError, TypeError, ValueError, ArithmeticError) as error:
             raise ExchangeUnavailable(f"malformed /accounts: {error!r}") from None
 
-    async def price(self) -> Decimal | None:
-        """The book mid when two-sided, else the last trade price, else None."""
-        book = (await self._json("/book"))["data"]
+    async def markets(self) -> tuple[Market, ...]:
+        """Every instrument the exchange lists."""
+        body = await self._json("/instruments")
+        try:
+            return tuple(
+                Market(
+                    str(item["instrument_id"]),
+                    str(item["base_asset"]),
+                    str(item["quote_asset"]),
+                )
+                for item in body["data"]
+            )
+        except (KeyError, TypeError) as error:
+            raise ExchangeUnavailable(f"malformed /instruments: {error!r}") from None
+
+    async def price(self, instrument_id: str) -> Decimal | None:
+        """One instrument's book mid when two-sided, else its last trade price,
+        else None."""
+        params = {"instrument_id": instrument_id}
+        book = (await self._json("/book", params=params))["data"]
         bids = [Decimal(level["price"]) for level in book["bids"]]
         asks = [Decimal(level["price"]) for level in book["asks"]]
         if bids and asks:
             return (max(bids) + min(asks)) / 2
-        trades = (await self._json("/trades", params={"limit": 1}))["data"]
-        return Decimal(trades[0]["price"]) if trades else None
+        trades = await self._json("/trades", params={**params, "limit": 1})
+        return Decimal(trades["data"][0]["price"]) if trades["data"] else None
+
+    async def instrument_ids(self) -> frozenset[str]:
+        """The IDs of every instrument the exchange lists."""
+        body = await self._json("/instruments")
+        try:
+            return frozenset(str(item["instrument_id"]) for item in body["data"])
+        except (KeyError, TypeError) as error:
+            raise ExchangeUnavailable(f"malformed /instruments: {error!r}") from None
 
     async def identity(self, authorization: str) -> str:
         """Resolve a caller's Authorization header to their exchange account."""

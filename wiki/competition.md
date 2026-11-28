@@ -18,12 +18,18 @@ resets. Period rankings are intended to give new members a chance to compete.
 - **Metric:** plain return V(now) / V(baseline) − 1; no deposits or
   withdrawals exist. Risk-adjusted rankings may be added later as an extra
   category.
-- **Valuation:** V = cash + asset × mark, exact Decimal (50 digits), rounded
-  only for transport. **Mark:** step-function time-weighted average over the
-  trailing 5 minutes of 10-second samples of the book mid; a one-sided or empty
-  book samples the last trade price; before any trade with no two-sided book
-  nothing is valued. A push during the last sample interval moves the mark by
-  at most 1/30 of its effect on the mid.
+- **Valuation:** V = cash + Σ holding × mark of the instrument trading it,
+  exact Decimal (50 digits), rounded only for transport (decided 2026-11-28,
+  several instruments). Every instrument quotes in one currency (EUR), which is
+  the cash; the backend refuses to value instruments in different currencies.
+  An account holding an asset whose instrument has no mark yet is not valued;
+  zero holdings need no mark, so a cash-only account is always valued.
+  **Mark:** per instrument, a step-function time-weighted average over the
+  trailing 5 minutes of 10-second samples of its book mid; a one-sided or empty
+  book samples its last trade price; before any trade with no two-sided book it
+  has no mark. A push during the last sample interval moves the mark by at
+  most 1/30 of its effect on the mid. Rankings are unavailable until at least
+  one instrument has a mark.
 - **Periods:** continuous (since creation) and calendar week (Monday), month
   and year, starting at 00:00 `Europe/Prague`.
 - **Baselines:** V at the period start, valued with the last observation at

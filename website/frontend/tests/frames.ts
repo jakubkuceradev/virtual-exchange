@@ -60,12 +60,12 @@ export function bookSnapshot(
   const levels = (side: [string, string][]) =>
     side.map(([price, quantity]) => ({ price, quantity }));
   return [
-    frame('book', sequence, 'snapshot_start', {}),
-    frame('book', sequence, 'snapshot', {
+    frame('book:QC-EUR', sequence, 'snapshot_start', {}),
+    frame('book:QC-EUR', sequence, 'snapshot', {
       bids: levels(bids),
       asks: levels(asks),
     }),
-    frame('book', sequence, 'snapshot_end', {}),
+    frame('book:QC-EUR', sequence, 'snapshot_end', {}),
   ];
 }
 

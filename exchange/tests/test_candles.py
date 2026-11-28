@@ -24,7 +24,10 @@ from virtual_exchange.types import (
 D = Decimal
 BASE = datetime(2026, 11, 7, 12, 0, tzinfo=UTC)
 INSTRUMENT = Instrument("ABC-USD", "ABC", "USD", D("0.01"), D("0.1"))
-ALLOCATIONS = {"alice": (D(10_000), D(0)), "bob": (D(0), D(100))}
+ALLOCATIONS = {
+    "alice": {"USD": D(10_000), "ABC": D(0)},
+    "bob": {"USD": D(0), "ABC": D(100)},
+}
 
 
 def trade(number: int, price: str, quantity: str, at: datetime) -> Trade:
@@ -73,7 +76,7 @@ def test_a_clock_step_backwards_folds_into_the_newest_bucket():
 
 @pytest.fixture
 def api():
-    exchange = Exchange(instrument=INSTRUMENT, allocations=ALLOCATIONS)
+    exchange = Exchange(instruments=(INSTRUMENT,), allocations=ALLOCATIONS)
     auth = Authenticator(
         credentials={
             hashlib.sha256(account.encode()).hexdigest(): AuthenticatedIdentity(
@@ -102,19 +105,24 @@ def cross(api, price="100", quantity="2"):
 
 
 def test_endpoint_serves_public_candles_and_the_trade_they_include(api):
-    empty = api.get("/candles").json()
+    empty = api.get("/candles?instrument_id=ABC-USD").json()
     assert empty["data"] == [] and empty["through_trade_id"] is None
     cross(api, "100", "2")
     cross(api, "101", "1")
-    body = api.get("/candles", params={"granularity": 60}).json()
+    body = api.get(
+        "/candles", params={"instrument_id": "ABC-USD", "granularity": 60}
+    ).json()
     assert body["granularity"] == 60
     assert body["through_trade_id"] == "2"
-    assert body["commit_id"] == api.get("/book").json()["commit_id"]
+    assert (
+        body["commit_id"] == api.get("/book?instrument_id=ABC-USD").json()["commit_id"]
+    )
     assert set(body) == {
         "process_id",
         "commit_id",
         "granularity",
         "through_trade_id",
+        "instrument_id",
         "data",
     }
     last = body["data"][-1]
@@ -124,17 +132,25 @@ def test_endpoint_serves_public_candles_and_the_trade_they_include(api):
 
 
 def test_endpoint_rejects_unsupported_or_invalid_requests(api):
-    assert api.get("/candles?granularity=300").json() == {
+    assert api.get("/candles?instrument_id=ABC-USD&granularity=300").json() == {
         "error": "unsupported_granularity"
     }
-    naive = api.get("/candles", params={"start": "2026-11-07T12:00:00"})
+    naive = api.get(
+        "/candles", params={"instrument_id": "ABC-USD", "start": "2026-11-07T12:00:00"}
+    )
     assert (naive.status_code, naive.json()) == (400, {"error": "invalid_request"})
     backwards = api.get(
         "/candles",
-        params={"start": "2026-11-07T13:00:00Z", "end": "2026-11-07T12:00:00Z"},
+        params={
+            "instrument_id": "ABC-USD",
+            "start": "2026-11-07T13:00:00Z",
+            "end": "2026-11-07T12:00:00Z",
+        },
     )
     assert backwards.status_code == 400
-    assert api.get("/candles?granularity=x").json() == {"error": "invalid_request"}
+    assert api.get("/candles?instrument_id=ABC-USD&granularity=x").json() == {
+        "error": "invalid_request"
+    }
 
 
 @pytest.fixture
@@ -148,7 +164,9 @@ async def test_restart_rebuilds_the_same_candles_from_the_store(tmp_path):
 
     def reopen():
         return Exchange(
-            instrument=INSTRUMENT, allocations=ALLOCATIONS, store=Store.open(tmp_path)
+            instruments=(INSTRUMENT,),
+            allocations=ALLOCATIONS,
+            store=Store.open(tmp_path),
         )
 
     def identity(account):
@@ -164,10 +182,10 @@ async def test_restart_rebuilds_the_same_candles_from_the_store(tmp_path):
             identity=identity("alice"),
             order=LimitOrder("ABC-USD", OrderSide.BUY, D(price), D("1")),
         )
-    before = await exchange.get_candles()
+    before = await exchange.get_candles(instrument_id="ABC-USD")
     exchange.close()
     exchange = reopen()
-    after = await exchange.get_candles()
+    after = await exchange.get_candles(instrument_id="ABC-USD")
     exchange.close()
     assert after["data"] == before["data"]
     assert after["through_trade_id"] == before["through_trade_id"] == "3"
@@ -176,25 +194,27 @@ async def test_restart_rebuilds_the_same_candles_from_the_store(tmp_path):
 def test_store_finds_recent_trades_by_time(tmp_path):
     Store.create(tmp_path)
     store = Store.open(tmp_path)
-    store.adopt(INSTRUMENT, {})
-    assert store.latest_trade() is None
-    assert store.trades_since(BASE) == ()
+    store.adopt((INSTRUMENT,), {})
+    assert store.latest_trade("ABC-USD") is None
+    assert store.trades_since("ABC-USD", BASE) == ()
     for number in range(1, 101):
         store.commit(
             commit_id=number,
             new_order_id=None,
             orders=(),
             fills={},
-            trades=(trade(number, "100", "1", BASE + timedelta(minutes=number)),),
+            trades=(
+                (number, trade(number, "100", "1", BASE + timedelta(minutes=number))),
+            ),
             balances={},
             at=0.0,
         )
-    assert store.latest_trade().trade_id == "100"
-    found = store.trades_since(BASE + timedelta(minutes=37))
+    assert store.latest_trade("ABC-USD").trade_id == "100"
+    found = store.trades_since("ABC-USD", BASE + timedelta(minutes=37))
     assert [t.trade_id for t in found] == [str(n) for n in range(37, 101)]
-    assert store.trades_since(BASE + timedelta(minutes=36, seconds=30))[0].trade_id == (
-        "37"
-    )
-    assert store.trades_since(BASE + timedelta(days=1)) == ()
-    assert len(store.trades_since(BASE - timedelta(days=1))) == 100
+    assert store.trades_since("ABC-USD", BASE + timedelta(minutes=36, seconds=30))[
+        0
+    ].trade_id == ("37")
+    assert store.trades_since("ABC-USD", BASE + timedelta(days=1)) == ()
+    assert len(store.trades_since("ABC-USD", BASE - timedelta(days=1))) == 100
     store.close()

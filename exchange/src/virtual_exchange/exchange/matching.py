@@ -1,4 +1,4 @@
-"""Sequential single-instrument matching, independent of funding and transport."""
+"""Sequential matching of one instrument's book, independent of funding and transport."""
 
 from collections.abc import Iterable
 from dataclasses import replace
@@ -118,11 +118,17 @@ class MatchingEngine:
         quantity: Decimal,
         client_order_id: str | None = None,
         time_in_force: TimeInForce = TimeInForce.GTC,
+        first_execution_id: int | None = None,
     ) -> MatchingResult:
         """Validate then match at maker prices, resting any eligible remainder.
 
         An IOC remainder is cancelled instead of resting, so it never enters the book.
+        Executions are numbered from first_execution_id, so an exchange with
+        several books keeps one sequence of trade IDs; by default they follow
+        this book's own count.
         """
+        if first_execution_id is None:
+            first_execution_id = self._executions + 1
         self._validate_id(account_id, "account_id")
         if not isinstance(time_in_force, TimeInForce):
             raise OrderRejected("time_in_force must be a TimeInForce")
@@ -217,7 +223,7 @@ class MatchingEngine:
                 continue
             executions.append(
                 Execution(
-                    execution_id=str(self._executions + len(executions) + 1),
+                    execution_id=str(first_execution_id + len(executions)),
                     instrument_id=self._instrument.instrument_id,
                     maker_order_id=maker_id,
                     taker_order_id=order_id,
@@ -329,7 +335,7 @@ class MatchingEngine:
         )
 
     def count_executions(self) -> int:
-        """Return how many executions this book has produced; IDs continue from it."""
+        """Return how many executions this book has produced."""
         return self._executions
 
     @staticmethod

@@ -35,9 +35,9 @@ from virtual_exchange.types import (
 D = Decimal
 INSTRUMENT = Instrument("ABC-USD", "ABC", "USD", D("0.01"), D("1"))
 ALLOCATIONS = {
-    "alice": (D(5000), D(20)),
-    "bob": (D(5000), D(20)),
-    "carol": (D(5000), D(20)),
+    "alice": {"USD": D(5000), "ABC": D(20)},
+    "bob": {"USD": D(5000), "ABC": D(20)},
+    "carol": {"USD": D(5000), "ABC": D(20)},
 }
 STAGES = ("before_write", "before_commit", "after_commit", "before_deliver")
 PUBLISHER = AuthenticatedIdentity("newsroom", frozenset({Permission.PUBLISH_NEWS}))
@@ -51,7 +51,7 @@ def identity(account):
 
 def open_exchange(state_dir):
     return Exchange(
-        instrument=INSTRUMENT, allocations=ALLOCATIONS, store=Store.open(state_dir)
+        instruments=(INSTRUMENT,), allocations=ALLOCATIONS, store=Store.open(state_dir)
     )
 
 
@@ -86,13 +86,15 @@ async def observe(exchange):
             "clients": clients,
             "fill_high_watermark": snapshot.fill_high_watermark,
         }
-    book = await exchange.get_order_book()
+    book = await exchange.get_order_book(instrument_id="ABC-USD")
     return {
         "commit_id": snapshot.commit_id,
         "accounts": accounts,
         "book": wire({"bids": book.bids, "asks": book.asks}),
-        "priority": [o.order_id for o in exchange._state.engine.list_open_orders()],
-        "trades": wire(await everything(exchange.list_trades)),
+        "priority": [
+            o.order_id for o in exchange._state.engines["ABC-USD"].list_open_orders()
+        ],
+        "trades": wire(await everything(exchange.list_trades, instrument_id="ABC-USD")),
         "news": wire(await everything(exchange.list_news)),
     }
 

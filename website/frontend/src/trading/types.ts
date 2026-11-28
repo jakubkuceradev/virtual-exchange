@@ -65,6 +65,9 @@ export type MarketStats = {
 
 export type MarketView = {
   status: 'connecting' | 'ready' | 'stale' | 'unavailable';
+  /** Every instrument the exchange lists; the market shows the selected one. */
+  instruments: readonly Instrument[];
+  /** The selected instrument; book, history and account rows follow it. */
   instrument: Instrument | null;
   /** Null until a complete book is synchronized. */
   book: Book | null;
@@ -239,6 +242,8 @@ export type Bot = {
   /** Why the bot failed, when it did. */
   statusReason: string | null;
   statusAt: number | null;
+  /** The instrument it runs, or last ran, on; null until first started. */
+  instrumentId: string | null;
 };
 
 export type BotsView =
@@ -250,7 +255,8 @@ export type Bots = {
   view: BotsView;
   /** Register a strategy file as a new, stopped bot. */
   register: (name: string, source: string) => Promise<Outcome>;
-  start: (id: number) => Promise<Outcome>;
+  /** Run the bot on an instrument (one of `market.instruments`). */
+  start: (id: number, instrumentId: string) => Promise<Outcome>;
   stop: (id: number) => Promise<Outcome>;
   /** Remove a stopped bot. */
   delete: (id: number) => Promise<Outcome>;
@@ -264,6 +270,8 @@ export type TradingSource = {
   news: NewsView;
   account: AccountView;
   trading: Trading;
+  /** Show another instrument's market; unknown IDs are ignored. */
+  selectInstrument: (instrumentId: string) => void;
   /** Null when the source has no credential entry (mock). */
   session: Session | null;
   /** Participant-facing notice such as an exchange restart. */

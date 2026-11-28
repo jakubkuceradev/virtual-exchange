@@ -51,11 +51,15 @@ execution counter; callers record history from each `MatchingResult`.
 
 Each account row also records `created_at`, set once when the store first
 records the account and published by `GET /accounts`. Schema version 2 added
-it; version 1 stores are refused, without migration, since none was deployed.
+it. Schema version 3 (2026-11-28, several instruments) stores the instrument
+list, balances per account and asset in a `balances` table as exact decimals,
+and each trade's instrument with a per-instrument sequence; older stores are
+refused without migration (decided: only development data existed), with a
+message to create a new one.
 
 Rows store the full public record as a JSON body plus the columns used for
 lookup, ordering, uniqueness and pruning, all derived from the same record in
-the same statement. Balances are integer columns; holds are never stored.
+the same statement. Balances are exact decimal strings per asset; holds are never stored.
 History watermarks are per-account order and fill ordinals, the trade
 sequence and the news count; all continue across restarts. Order pages select
 an ordinal range, so pruned orders leave gaps and a page may be shorter than its

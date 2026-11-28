@@ -35,6 +35,8 @@ const day = (epoch: number) =>
 /** @implemented-ui Market strip, chart, book, ticket, and own activity from the source. */
 export function Trade({ active }: { active: boolean }) {
   const instrument = useSource((s) => s.market.instrument);
+  const instruments = useSource((s) => s.market.instruments);
+  const selectInstrument = useSource((s) => s.selectInstrument);
   const lastPrice = useSource((s) => s.market.lastPrice);
   const stats = useSource((s) => s.market.stats);
   const statsLabel = useSource((s) => s.market.statsLabel);
@@ -59,9 +61,29 @@ export function Trade({ active }: { active: boolean }) {
               {`${base} `}
               <span className={cx('muted')}>{`/ ${quote}`}</span>
             </h2>
-            <span className={cx('small muted')}>
-              {`${instrument?.baseName ?? base} · fictional asset`}
-            </span>
+            {instruments.length > 1 ? (
+              <>
+                <label className={cx('sr-only')} htmlFor="instrument-select">
+                  {'Market'}
+                </label>
+                <select
+                  id="instrument-select"
+                  className={cx('instrument-select')}
+                  value={instrument?.id ?? ''}
+                  onChange={(event) => selectInstrument(event.target.value)}
+                >
+                  {instruments.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {`${item.baseAsset} / ${item.quoteAsset}`}
+                    </option>
+                  ))}
+                </select>
+              </>
+            ) : (
+              <span className={cx('small muted')}>
+                {`${instrument?.baseName ?? base} · fictional asset`}
+              </span>
+            )}
           </div>
         </div>
         <div>

@@ -15,7 +15,7 @@ from pqc_website.bot_runner_client import BotRunnerClient
 from pqc_website.data_access.bot_registry_store import BotRegistryStore
 from pqc_website.data_access.competition_store import CompetitionDataStore
 from pqc_website.data_access.database import Database
-from pqc_website.exchange_client import AccountRow, ExchangeClient
+from pqc_website.exchange_client import AccountRow, ExchangeClient, Market
 from pqc_website.service.bot_registry import BotRegistry
 from pqc_website.service.competition import Competition
 
@@ -24,8 +24,19 @@ CREATED = datetime(2026, 1, 1, tzinfo=UTC)
 TOKENS = {"Bearer alice-token": "alice", "Bearer carol-token": "carol"}
 
 
+INSTRUMENTS = [
+    {"instrument_id": "QC-EUR", "base_asset": "QC", "quote_asset": "EUR"},
+    {"instrument_id": "QCX-EUR", "base_asset": "QCX", "quote_asset": "EUR"},
+]
+MARKETS = tuple(Market(*i.values()) for i in INSTRUMENTS)
+
+
 class FakeExchange:
-    """Answer the published exchange routes the backend uses."""
+    """Answer the published exchange routes the backend uses.
+
+    QC-EUR has the book and trades below; QCX-EUR has no market yet. Like the
+    real exchange, market data needs a listed instrument_id.
+    """
 
     def __init__(self):
         self.accounts = [
@@ -39,7 +50,7 @@ class FakeExchange:
 
     def rows(self):
         return [
-            AccountRow(a, f == "funded", CREATED, D(c), D(q), n)
+            AccountRow(a, f == "funded", CREATED, {"EUR": D(c), "QC": D(q)}, n)
             for a, f, c, q, n in self.accounts
         ]
 
@@ -53,22 +64,29 @@ class FakeExchange:
                     "account_id": a,
                     "funding": f,
                     "created_at": CREATED.isoformat(),
-                    "cash": c,
-                    "asset": q,
+                    "totals": {"EUR": c, "QC": q, "QCX": "0"},
                     "fill_count": n,
                 }
                 for a, f, c, q, n in self.accounts
             ]
             return httpx2.Response(200, json={"commit_id": 1, "data": rows})
-        if path == "/book":
-            book = {
-                "bids": [{"price": p, "quantity": "1"} for p in self.bids],
-                "asks": [{"price": p, "quantity": "1"} for p in self.asks],
-            }
-            return httpx2.Response(200, json={"data": book})
-        if path == "/trades":
-            trades = [{"price": p} for p in self.trades]
+        if path in ("/book", "/trades"):
+            instrument = request.url.params.get("instrument_id")
+            if instrument is None:
+                return httpx2.Response(400, json={"error": "invalid_request"})
+            if instrument not in {i["instrument_id"] for i in INSTRUMENTS}:
+                return httpx2.Response(400, json={"error": "invalid_instrument"})
+            qc = instrument == "QC-EUR"
+            if path == "/book":
+                book = {
+                    "bids": [{"price": p, "quantity": "1"} for p in self.bids if qc],
+                    "asks": [{"price": p, "quantity": "1"} for p in self.asks if qc],
+                }
+                return httpx2.Response(200, json={"data": book})
+            trades = [{"price": p} for p in self.trades if qc]
             return httpx2.Response(200, json={"data": trades})
+        if path == "/instruments":
+            return httpx2.Response(200, json={"process_id": "p", "data": INSTRUMENTS})
         if path == "/identity":
             account = TOKENS.get(request.headers.get("Authorization"))
             if account is None:
@@ -98,7 +116,7 @@ PRICE = D(100)
 
 
 def tick(competition, fake, now, price=PRICE):
-    competition.observe(now, fake.rows(), price)
+    competition.observe(now, fake.rows(), MARKETS, {"QC-EUR": price})
 
 
 def ranked_state(fake, competition):
@@ -140,17 +158,24 @@ def test_competition_is_unavailable_without_configuration(monkeypatch):
 async def test_sample_reads_published_routes_and_prefers_the_mid(setup):
     fake, competition, exchange, _ = setup
     await sample(competition, exchange)
-    assert competition.snapshot.mark == D(100)
+    assert competition.snapshot.marks == {"QC-EUR": D(100), "QCX-EUR": None}
     fake.asks = []
     fake.trades = ["97"]
     await sample(competition, exchange)
-    assert competition._marks.samples[-1][1] == D(97)
-    assert [r.url.path for r in fake.requests] == [
-        "/accounts",
-        "/book",
-        "/accounts",
-        "/book",
-        "/trades",
+    assert competition._marks["QC-EUR"].samples[-1][1] == D(97)
+    requested = [(r.url.path, r.url.params.get("instrument_id")) for r in fake.requests]
+    assert requested == [
+        ("/accounts", None),
+        ("/instruments", None),
+        ("/book", "QC-EUR"),
+        ("/book", "QCX-EUR"),
+        ("/trades", "QCX-EUR"),  # no book: the last trade instead
+        ("/accounts", None),
+        ("/instruments", None),
+        ("/book", "QC-EUR"),
+        ("/trades", "QC-EUR"),
+        ("/book", "QCX-EUR"),
+        ("/trades", "QCX-EUR"),
     ]
 
 
@@ -237,6 +262,7 @@ def test_frozen_standings_are_listed_and_named_by_local_start(setup):
 ALICE = {"Authorization": "Bearer alice-token"}
 CAROL = {"Authorization": "Bearer carol-token"}
 STRATEGY = "class Maker(BaseStrategy):\n    pass\n"
+START = {"instrument_id": "QC-EUR"}
 
 
 @pytest.fixture
@@ -270,7 +296,7 @@ def test_bot_routes_need_a_token(bots_app):
     app, _ = bots_app
     with TestClient(app) as client:
         assert client.get("/bots").status_code == 401
-        assert client.post("/bots/1/start").status_code == 401
+        assert client.post("/bots/1/start", json=START).status_code == 401
 
 
 def test_a_participant_registers_starts_and_stops_a_bot(bots_app):
@@ -287,7 +313,7 @@ def test_a_participant_registers_starts_and_stops_a_bot(bots_app):
             None,
         )
 
-        started = client.post(f"/bots/{bot['bot_id']}/start", headers=ALICE)
+        started = client.post(f"/bots/{bot['bot_id']}/start", headers=ALICE, json=START)
         assert started.status_code == 200
         assert (started.json()["desired"], started.json()["status"]) == (
             "running",
@@ -327,7 +353,7 @@ def test_bot_errors_have_codes(bots_app):
         assert broken.json()["error"] == "invalid_strategy"
         assert broken.json()["detail"].startswith("Line 1")
 
-        foreign = client.post(f"/bots/{bot['bot_id']}/start", headers=CAROL)
+        foreign = client.post(f"/bots/{bot['bot_id']}/start", headers=CAROL, json=START)
         assert (foreign.status_code, foreign.json()) == (
             404,
             {"error": "unknown_bot"},
@@ -336,8 +362,8 @@ def test_bot_errors_have_codes(bots_app):
         other = client.post(
             "/bots", headers=ALICE, json={"name": "other", "source": STRATEGY}
         ).json()
-        client.post(f"/bots/{bot['bot_id']}/start", headers=ALICE)
-        busy = client.post(f"/bots/{other['bot_id']}/start", headers=ALICE)
+        client.post(f"/bots/{bot['bot_id']}/start", headers=ALICE, json=START)
+        busy = client.post(f"/bots/{other['bot_id']}/start", headers=ALICE, json=START)
         assert (busy.status_code, busy.json()) == (409, {"error": "account_busy"})
 
 
@@ -359,7 +385,7 @@ def test_the_app_applies_bot_runner_reports_in_the_background(tmp_path):
         bot = client.post(
             "/bots", headers=ALICE, json={"name": "maker", "source": STRATEGY}
         ).json()
-        client.post(f"/bots/{bot['bot_id']}/start", headers=ALICE)
+        client.post(f"/bots/{bot['bot_id']}/start", headers=ALICE, json=START)
         status = {
             "bot_run_id": str(bot["bot_id"]),
             "state": "running",
@@ -385,7 +411,7 @@ def test_a_stopped_bot_is_deleted_and_a_running_one_refused(bots_app):
             "/bots", headers=ALICE, json={"name": "maker", "source": STRATEGY}
         ).json()
         path = f"/bots/{bot['bot_id']}"
-        client.post(f"{path}/start", headers=ALICE)
+        client.post(f"{path}/start", headers=ALICE, json=START)
         running = client.delete(path, headers=ALICE)
         assert (running.status_code, running.json()) == (
             409,
@@ -414,3 +440,25 @@ def test_the_eleventh_bot_is_refused(bots_app):
             409,
             {"error": "too_many_bots"},
         )
+
+
+def test_a_bot_starts_on_a_listed_instrument_and_remembers_it(bots_app):
+    app, redis = bots_app
+    with TestClient(app) as client:
+        bot = client.post(
+            "/bots", headers=ALICE, json={"name": "maker", "source": STRATEGY}
+        ).json()
+        assert bot["instrument_id"] is None
+        path = f"/bots/{bot['bot_id']}/start"
+        unknown = client.post(path, headers=ALICE, json={"instrument_id": "NOPE"})
+        assert (unknown.status_code, unknown.json()) == (
+            422,
+            {"error": "unknown_instrument"},
+        )
+        started = client.post(path, headers=ALICE, json={"instrument_id": "QCX-EUR"})
+        assert started.json()["instrument_id"] == "QCX-EUR"
+        listed = client.get("/bots", headers=ALICE).json()["data"][0]
+        assert listed["instrument_id"] == "QCX-EUR"
+        commands = client.portal.call(redis.xrange, "bot-runner:default:commands")
+    sent = json.loads(commands[-1][1]["command"])
+    assert (sent["type"], sent["instrument_id"]) == ("start", "QCX-EUR")

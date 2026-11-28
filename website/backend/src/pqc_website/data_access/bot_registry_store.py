@@ -56,7 +56,7 @@ class BotRunning(ValueError):
 
 _SELECT_BOT = (
     "SELECT id, account_id, name, script_path, script_sha256, created_at, "
-    "desired, status, status_reason, status_at FROM bots"
+    "desired, status, status_reason, status_at, instrument_id FROM bots"
 )
 
 
@@ -72,6 +72,8 @@ class Bot:
     status: BotStatus | None  # None until the bot is first started
     status_reason: str | None
     status_at: datetime | None
+    #: The instrument it runs, or last ran, on; None until first started.
+    instrument_id: str | None
 
     @classmethod
     def load(cls, statements: Statements, bot_id: int) -> Bot:
@@ -95,6 +97,7 @@ class Bot:
             status,
             status_reason,
             status_at,
+            instrument_id,
         ) = row
         return cls(
             bot_id=bot_id,
@@ -107,6 +110,7 @@ class Bot:
             status=None if status is None else BotStatus(status),
             status_reason=status_reason,
             status_at=None if status_at is None else moment(status_at),
+            instrument_id=instrument_id,
         )
 
 
@@ -173,21 +177,32 @@ class BotRegistryStore:
 
     # ---- What the user asks for ----
 
-    def request_start(self, bot_id: int, now: datetime) -> Bot:
-        """Record that the user wants the bot running.
+    def request_start(self, bot_id: int, instrument_id: str, now: datetime) -> Bot:
+        """Record that the user wants the bot running on an instrument.
 
-        The caller then sends the start command. A bot that is already
-        starting or running is returned unchanged.
+        The caller then sends the start command. A bot already starting or
+        running on that instrument is returned unchanged; on another
+        instrument it starts again there.
         """
         with self._db.transaction() as tx:
             bot = Bot.load(tx, bot_id)
-            if bot.desired is Desired.RUNNING and bot.status in _ALIVE:
+            if (
+                bot.desired is Desired.RUNNING
+                and bot.status in _ALIVE
+                and bot.instrument_id == instrument_id
+            ):
                 return bot
             try:
                 tx.execute(
                     "UPDATE bots SET desired = ?, status = ?, status_reason = NULL, "
-                    "status_at = ? WHERE id = ?",
-                    (Desired.RUNNING, BotStatus.STARTING, micros(now), bot_id),
+                    "status_at = ?, instrument_id = ? WHERE id = ?",
+                    (
+                        Desired.RUNNING,
+                        BotStatus.STARTING,
+                        micros(now),
+                        instrument_id,
+                        bot_id,
+                    ),
                 )
             except sqlite3.IntegrityError:
                 raise AccountBusy(

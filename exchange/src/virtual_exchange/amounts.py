@@ -1,5 +1,7 @@
 """Exact integer conversion shared by matching and funded trading."""
 
+import math
+from collections.abc import Iterable
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -56,11 +58,44 @@ def decimal(units: int, increment: Decimal) -> Decimal:
     return Decimal((int(units < 0), digits, exponent))
 
 
+def common_increment(increments: Iterable[Decimal]) -> Decimal:
+    """The largest increment that each given increment is a whole multiple of."""
+    values = [coefficient(positive_decimal(i, "increment")) for i in increments]
+    exponent = min(e for _, e in values)
+    divisor = 0
+    for value, value_exponent in values:
+        divisor = math.gcd(divisor, value * 10 ** (value_exponent - exponent))
+    return decimal(divisor, Decimal((0, (1,), exponent)))
+
+
+def asset_units(instruments: Iterable[Instrument]) -> dict[str, Decimal]:
+    """Each asset's integer unit across every instrument that trades it.
+
+    Every quantity of a base asset and every cash amount (price times
+    quantity) of a quote asset is then a whole number of that asset's unit, so
+    balances shared by several instruments stay exact integers.
+    """
+    increments: dict[str, list[Decimal]] = {}
+    for instrument in instruments:
+        amounts = Amounts(instrument)
+        increments.setdefault(instrument.base_asset, []).append(
+            instrument.quantity_increment
+        )
+        increments.setdefault(instrument.quote_asset, []).append(amounts.cash_increment)
+    return {asset: common_increment(steps) for asset, steps in increments.items()}
+
+
 @dataclass(frozen=True, slots=True)
 class Amounts:
-    """Own an instrument's exact price, inventory, and cash units."""
+    """Own an instrument's exact price, inventory, and cash units.
+
+    base_unit and quote_unit are the assets' integer units in the ledger
+    (``asset_units``); they default to this instrument's own increments.
+    """
 
     instrument: Instrument
+    base_unit: Decimal | None = None
+    quote_unit: Decimal | None = None
 
     def __post_init__(self) -> None:
         positive_decimal(self.instrument.price_increment, "price_increment")
@@ -96,9 +131,22 @@ class Amounts:
             ),
         )
 
-    def allocation(self, value: Decimal, *, cash: bool) -> int:
-        if not isinstance(value, Decimal) or not value.is_finite() or value < 0:
-            raise OrderRejected("allocation must be a finite nonnegative Decimal")
-        return units(
-            value, self.cash_increment if cash else self.instrument.quantity_increment
+    def cash_units(self, ticks: int, lots: int) -> int:
+        """The cost of lots at a price in ticks, in the quote asset's units."""
+        return (
+            ticks
+            * lots
+            * units(self.cash_increment, self.quote_unit or self.cash_increment)
         )
+
+    def base_units(self, lots: int) -> int:
+        """A quantity in lots, in the base asset's units."""
+        step = self.instrument.quantity_increment
+        return lots * units(step, self.base_unit or step)
+
+
+def allocation(value: Decimal, unit: Decimal) -> int:
+    """A configured balance in an asset's integer units."""
+    if not isinstance(value, Decimal) or not value.is_finite() or value < 0:
+        raise OrderRejected("allocation must be a finite nonnegative Decimal")
+    return units(value, unit)

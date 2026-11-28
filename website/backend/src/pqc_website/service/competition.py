@@ -1,13 +1,15 @@
 """Valuation, baselines, eligibility, rankings and history for the competition.
 
 `Competition.observe` takes one sample of exchange facts (every account's
-totals and fill count, and the instrument price) and is the only writer.
+totals per asset and fill count, and each instrument's price) and is the only
+writer. An account is valued in the instruments' common quote currency: each
+asset it holds at the time-weighted mark of the instrument trading it.
 Everything it derives is persisted in one store transaction before memory
 changes, so a failed write leaves the previous state intact for the next tick.
 """
 
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from decimal import Decimal, localcontext
@@ -19,7 +21,7 @@ from pqc_website.data_access.competition_store import (
     Tick,
 )
 from pqc_website.data_access.database import micros, moment
-from pqc_website.exchange_client import AccountRow
+from pqc_website.exchange_client import AccountRow, Market
 from pqc_website.service import periods
 from pqc_website.service.marks import PRECISION, WINDOW, MarkWindow
 from pqc_website.service.periods import CALENDAR, Period
@@ -57,7 +59,8 @@ class Standings:
 @dataclass(frozen=True, slots=True)
 class Snapshot:
     computed_at: datetime
-    mark: Decimal | None
+    #: Each instrument's mark; None while it has no price.
+    marks: dict[str, Decimal | None]
     values: dict[str, Decimal | None]
     funded: dict[str, bool]
     standings: dict[Period, Standings]
@@ -80,11 +83,32 @@ def rank(entries: Iterable[tuple[str, Decimal]]) -> tuple[tuple[int, str, Decima
     return tuple(result)
 
 
-def _value(row: AccountRow, mark: Decimal | None) -> Decimal | None:
-    if mark is None:
-        return None
+#: Each asset's price in the valuation currency (the currency itself is 1).
+type Prices = Mapping[str, Decimal]
+
+
+def _value(row: AccountRow, prices: Prices) -> Decimal | None:
+    """Every asset held at its price; None while a held asset has no price."""
+    value = Decimal(0)
     with localcontext(prec=PRECISION):
-        return row.cash + row.asset * mark
+        for asset, amount in row.totals.items():
+            if amount == 0:
+                continue
+            price = prices.get(asset)
+            if price is None:
+                return None
+            value += amount * price
+    return value
+
+
+def _currency(markets: Sequence[Market]) -> str:
+    currencies = {market.quote_asset for market in markets}
+    if len(currencies) != 1:
+        raise ValueError(
+            "instruments must share one quote currency to be valued; "
+            f"found {sorted(currencies)}"
+        )
+    return currencies.pop()
 
 
 def _return(value: Decimal | None, baseline: Baseline | None) -> Decimal | None:
@@ -100,7 +124,10 @@ class Competition:
     def __init__(self, store: CompetitionDataStore) -> None:
         self._store = store
         state = store.state()
-        self._marks = MarkWindow(store.marks())
+        self._marks = {
+            instrument_id: MarkWindow(samples)
+            for instrument_id, samples in store.marks().items()
+        }
         self._starts: dict[Period, datetime] = {
             Period(kind): moment(at) for kind, at in state.get("starts", {}).items()
         }
@@ -123,22 +150,47 @@ class Competition:
         return self._store
 
     def observe(
-        self, now: datetime, accounts: Iterable[AccountRow], price: Decimal | None
+        self,
+        now: datetime,
+        accounts: Iterable[AccountRow],
+        markets: Sequence[Market],
+        prices: Mapping[str, Decimal | None],
     ) -> Snapshot:
-        """Record one sample; derive baselines, standings, freezes and series."""
+        """Record one sample; derive baselines, standings, freezes and series.
+
+        prices gives each market's current price (None without one).
+        """
         if self._last is not None and now <= self._last.at:
             raise ValueError("observations must advance in time")
+        currency = _currency(markets)
         rows = {row.account_id: row for row in accounts}
         current = _Observation(now, rows)
-        marks = MarkWindow(self._marks.samples)
-        marks.add(now, price)
-        # Keep what averages from one window ago need: boundary marks.
-        marks.prune(now - WINDOW)
-        mark = marks.mark(now)
+        marks = {}
+        for market in markets:
+            window = MarkWindow(
+                self._marks.get(market.instrument_id, MarkWindow()).samples
+            )
+            window.add(now, prices.get(market.instrument_id))
+            # Keep what averages from one window ago need: boundary marks.
+            window.prune(now - WINDOW)
+            marks[market.instrument_id] = window
 
+        def prices_at(moment: datetime) -> dict[str, Decimal]:
+            result = {currency: Decimal(1)}
+            for market in markets:
+                mark = marks[market.instrument_id].mark(moment)
+                if mark is not None:
+                    result[market.base_asset] = mark
+            return result
+
+        current_prices = prices_at(now)
         starts = dict(self._starts)
         baselines = {key: dict(value) for key, value in self._baselines.items()}
-        tick = Tick({}, (now, price), marks.samples[0][0])
+        tick = Tick(
+            {},
+            [(i, now, prices.get(i)) for i in marks],
+            min(window.samples[0][0] for window in marks.values()),
+        )
 
         for kind in CALENDAR:
             start = periods.start(kind, now)
@@ -149,59 +201,68 @@ class Competition:
             starts[kind] = start
             if previous is None:
                 continue  # first run: baselines come from the catch-up below
-            at, observation, boundary_mark = self._boundary(start, current, marks)
+            at, observation = self._boundary(start, current)
+            boundary_prices = prices_at(at)
             frozen_rows = self._standings(
                 kind,
                 previous,
                 observation.rows,
-                boundary_mark,
+                boundary_prices,
                 baselines.pop((kind, previous), {}),
             ).rows
             tick.frozen.append(
                 Frozen(kind, previous, periods.end(kind, previous), at, frozen_rows)
             )
-            if boundary_mark is None:
-                _log.warning("no mark at the %s boundary %s", kind, start)
-                continue
             for account, row in observation.rows.items():
-                if row.created_at < start:
-                    baseline = Baseline(_value(row, boundary_mark), row.fill_count, at)
-                    baselines[(kind, start)][account] = baseline
-                    tick.baselines.append((kind, start, account, baseline))
+                if row.created_at >= start:
+                    continue
+                value = _value(row, boundary_prices)
+                if value is None:
+                    _log.warning(
+                        "no valuation for %s at the %s boundary %s",
+                        account,
+                        kind,
+                        start,
+                    )
+                    continue  # caught up below once it can be valued
+                baseline = Baseline(value, row.fill_count, at)
+                baselines[(kind, start)][account] = baseline
+                tick.baselines.append((kind, start, account, baseline))
 
         # Catch up baselines: late joiners, first runs and deferred boundaries.
-        if mark is not None:
-            for (kind, start), known in baselines.items():
-                for account, row in rows.items():
-                    if account in known:
-                        continue
-                    joined = start is None or row.created_at >= start
-                    if joined and now - row.created_at > TOLERANCE:
-                        _log.warning(
-                            "%s baseline for %s set at first observation %s, "
-                            "after creation %s",
-                            kind,
-                            account,
-                            now,
-                            row.created_at,
-                        )
-                    elif not joined:
-                        _log.warning(
-                            "%s baseline for %s set at %s, after the period start %s",
-                            kind,
-                            account,
-                            now,
-                            start,
-                        )
-                    baseline = Baseline(
-                        _value(row, mark), 0 if joined else row.fill_count, now
+        values = {account: _value(row, current_prices) for account, row in rows.items()}
+        for (kind, start), known in baselines.items():
+            for account, row in rows.items():
+                if account in known or values[account] is None:
+                    continue
+                joined = start is None or row.created_at >= start
+                if joined and now - row.created_at > TOLERANCE:
+                    _log.warning(
+                        "%s baseline for %s set at first observation %s, "
+                        "after creation %s",
+                        kind,
+                        account,
+                        now,
+                        row.created_at,
                     )
-                    known[account] = baseline
-                    tick.baselines.append((kind, start, account, baseline))
+                elif not joined:
+                    _log.warning(
+                        "%s baseline for %s set at %s, after the period start %s",
+                        kind,
+                        account,
+                        now,
+                        start,
+                    )
+                baseline = Baseline(
+                    values[account], 0 if joined else row.fill_count, now
+                )
+                known[account] = baseline
+                tick.baselines.append((kind, start, account, baseline))
 
         slot = micros(now) // (SERIES_INTERVAL // timedelta(microseconds=1))
-        if mark is not None and slot != self._series_slot:
-            tick.series = [(a, now, _value(row, mark)) for a, row in rows.items()]
+        valued = [(a, now, v) for a, v in values.items() if v is not None]
+        if valued and slot != self._series_slot:
+            tick.series = valued
             tick.prune_series_before = now - SERIES_RETENTION
             series_slot = slot
         else:
@@ -209,11 +270,13 @@ class Competition:
 
         snapshot = Snapshot(
             now,
-            mark,
-            {account: _value(row, mark) for account, row in rows.items()},
+            {i: window.mark(now) for i, window in marks.items()},
+            values,
             {account: row.funded for account, row in rows.items()},
             {
-                kind: self._standings(kind, start, rows, mark, baselines[(kind, start)])
+                kind: self._standings(
+                    kind, start, rows, current_prices, baselines[(kind, start)]
+                )
                 for kind, start in [(Period.CONTINUOUS, None), *starts.items()]
             },
         )
@@ -233,32 +296,32 @@ class Competition:
         return snapshot
 
     def _boundary(
-        self, boundary: datetime, current: _Observation, marks: MarkWindow
-    ) -> tuple[datetime, _Observation, Decimal | None]:
-        """Choose the observation and mark that value accounts at a boundary."""
+        self, boundary: datetime, current: _Observation
+    ) -> tuple[datetime, _Observation]:
+        """Choose the moment and observation that value accounts at a boundary."""
         last = self._last
         if last is not None and boundary - TOLERANCE <= last.at <= boundary:
-            return boundary, last, marks.mark(boundary)
+            return boundary, last
         _log.warning(
             "not observing at the boundary %s; using the observation at %s",
             boundary,
             current.at,
         )
-        return current.at, current, marks.mark(current.at)
+        return current.at, current
 
     @staticmethod
     def _standings(
         kind: Period,
         start: datetime | None,
         rows: dict[str, AccountRow],
-        mark: Decimal | None,
+        prices: Prices,
         baselines: dict[str, Baseline],
     ) -> Standings:
         positions: dict[str, Position] = {}
         eligible: list[tuple[str, Decimal]] = []
         for account, row in rows.items():
             baseline = baselines.get(account)
-            ret = _return(_value(row, mark), baseline)
+            ret = _return(_value(row, prices), baseline)
             if not row.funded:
                 reason = NOT_FUNDED
             elif ret is None:
@@ -290,14 +353,17 @@ def _wire(row: AccountRow) -> list:
         row.account_id,
         row.funded,
         micros(row.created_at),
-        str(row.cash),
-        str(row.asset),
+        {asset: str(total) for asset, total in row.totals.items()},
         row.fill_count,
     ]
 
 
 def _row(wire: list) -> AccountRow:
-    account, funded, created, cash, asset, fills = wire
+    account, funded, created, totals, fills = wire
     return AccountRow(
-        account, funded, moment(created), Decimal(cash), Decimal(asset), fills
+        account,
+        funded,
+        moment(created),
+        {asset: Decimal(total) for asset, total in totals.items()},
+        fills,
     )

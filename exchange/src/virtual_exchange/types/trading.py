@@ -67,16 +67,15 @@ class Balance:
 class AccountObservation:
     """Report one account's funding policy, creation time, totals and fill count.
 
-    Totals include reserved amounts; cash is in the quote asset and asset in the
-    base asset of the exchange's instrument. Unlimited accounts may be negative.
+    totals maps every asset of the exchange's instruments to the account's
+    total, reserved amounts included. Unlimited accounts may be negative.
     fill_count is the number of fills the account has received, ever.
     """
 
     account_id: str
     funding: Funding
     created_at: datetime
-    cash: Decimal
-    asset: Decimal
+    totals: dict[str, Decimal]
     fill_count: int
 
 

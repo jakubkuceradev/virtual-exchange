@@ -36,9 +36,13 @@ def identity(account="alice"):
 
 def make_exchange(allocations=None, **options):
     return Exchange(
-        instrument=INSTRUMENT,
+        instruments=(INSTRUMENT,),
         allocations=allocations
-        or {"alice": (D(1000), D(0)), "bob": (D(0), D(10)), "carol": (D(0), D(0))},
+        or {
+            "alice": {"USD": D(1000), "ABC": D(0)},
+            "bob": {"USD": D(0), "ABC": D(10)},
+            "carol": {"USD": D(0), "ABC": D(0)},
+        },
         **options,
     )
 
@@ -116,7 +120,7 @@ def subscribe(socket, channels, token=None):
         message["token"] = token
     socket.send_json(message)
     assert socket.receive_json()["type"] == "subscribed"
-    if "book" in channels:
+    if "book:ABC-USD" in channels:
         for _ in range(3):
             socket.receive_json()
 
@@ -138,10 +142,10 @@ def test_public_trade_side_is_maker_side_over_rest_and_websocket(
 ):
     resting = post(api, maker_side, maker).json()
     with api.websocket_connect("/ws") as socket:
-        subscribe(socket, ["trades"])
+        subscribe(socket, ["trades:ABC-USD"])
         post(api, taker_side, taker)
         (streamed,) = socket.receive_json()["payload"]
-    (listed,) = api.get("/trades").json()["data"]
+    (listed,) = api.get("/trades?instrument_id=ABC-USD").json()["data"]
     for trade in (streamed, listed):
         assert trade["maker_order_id"] == resting["order_id"]
         assert trade["side"] == maker_side
@@ -166,12 +170,12 @@ async def test_ioc_fills_crossing_liquidity_and_cancels_the_rest(exchange):
         order.cancelled_quantity,
         order.remaining_quantity,
     ) == (D(7), D(3), D(0))
-    trades = (await exchange.list_trades())["data"]
+    trades = (await exchange.list_trades(instrument_id="ABC-USD"))["data"]
     assert [(t.price, t.quantity) for t in reversed(trades)] == [
         (D(99), D(4)),
         (D(100), D(3)),
     ]
-    book = await exchange.get_order_book()
+    book = await exchange.get_order_book(instrument_id="ABC-USD")
     assert book.bids == book.asks == ()
     # 4 * 99 + 3 * 100 = 696 settled; nothing stays reserved.
     assert await holdings(exchange, "alice") == {
@@ -193,23 +197,27 @@ async def test_ioc_fully_filled_is_filled(exchange):
 @pytest.mark.anyio
 async def test_ioc_without_crossing_liquidity_is_accepted_and_cancelled(exchange):
     await submit(exchange, "bob", "sell", "2", "101")
-    before = await exchange.get_order_book()
+    before = await exchange.get_order_book(instrument_id="ABC-USD")
     order = await submit(exchange, "alice", "buy", "2", "100", TimeInForce.IOC)
     assert order.status == OrderStatus.CANCELLED
     assert (order.filled_quantity, order.cancelled_quantity) == (D(0), D(2))
-    after = await exchange.get_order_book()
+    after = await exchange.get_order_book(instrument_id="ABC-USD")
     assert (after.bids, after.asks) == (before.bids, before.asks)
     assert await holdings(exchange, "alice") == {
         "USD": (D(1000), D(0)),
         "ABC": (D(0), D(0)),
     }
-    assert not (await exchange.list_trades())["data"]
+    assert not (await exchange.list_trades(instrument_id="ABC-USD"))["data"]
 
 
 @pytest.mark.anyio
 async def test_ioc_applies_self_trade_prevention():
     exchange = make_exchange(
-        {"alice": (D(1000), D(2)), "bob": (D(0), D(10)), "carol": (D(0), D(0))}
+        {
+            "alice": {"USD": D(1000), "ABC": D(2)},
+            "bob": {"USD": D(0), "ABC": D(10)},
+            "carol": {"USD": D(0), "ABC": D(0)},
+        }
     )
     own = await submit(exchange, "alice", "sell", "2", "100")
     await submit(exchange, "bob", "sell", "2", "100")
@@ -233,7 +241,7 @@ async def test_funded_ioc_still_needs_the_full_hold(exchange):
     await submit(exchange, "bob", "sell", "1", "100")
     with pytest.raises(InsufficientFunds):
         await submit(exchange, "carol", "buy", "1", "100", TimeInForce.IOC)
-    assert len((await exchange.get_order_book()).asks) == 1
+    assert len((await exchange.get_order_book(instrument_id="ABC-USD")).asks) == 1
 
 
 def test_rest_time_in_force_parsing_and_observation(api):
@@ -256,7 +264,7 @@ def test_rest_time_in_force_parsing_and_observation(api):
     ).json()["data"]
     assert order["status"] == "cancelled"
     assert (order["filled_quantity"], order["cancelled_quantity"]) == ("2.0", "3.0")
-    assert api.get("/book").json()["data"]["asks"] == []
+    assert api.get("/book?instrument_id=ABC-USD").json()["data"]["asks"] == []
     assert balances(api, "bob") == {
         "USD": ("200.000", "0.000"),
         "ABC": ("8.0", "0.0"),
@@ -266,10 +274,17 @@ def test_rest_time_in_force_parsing_and_observation(api):
 def test_websocket_observers_never_see_the_ioc_remainder(api):
     post(api, "sell", "bob", quantity="1")
     with api.websocket_connect("/ws") as socket:
-        subscribe(socket, ["book", "trades", "orders", "fills"], "alice")
+        subscribe(
+            socket, ["book:ABC-USD", "trades:ABC-USD", "orders", "fills"], "alice"
+        )
         post(api, "buy", "alice", quantity="3", time_in_force="IOC")
         messages = [socket.receive_json() for _ in range(4)]
-        assert [m["channel"] for m in messages] == ["book", "trades", "orders", "fills"]
+        assert [m["channel"] for m in messages] == [
+            "book:ABC-USD",
+            "trades:ABC-USD",
+            "orders",
+            "fills",
+        ]
         assert messages[0]["payload"] == [
             {"side": "sell", "price": "100.00", "quantity": "0.0"}
         ]
@@ -281,7 +296,7 @@ def test_websocket_observers_never_see_the_ioc_remainder(api):
         assert update["status"] == "cancelled"
         post(api, "buy", "alice", price="90", quantity="1")
         book = socket.receive_json()
-        assert book["channel"] == "book"
+        assert book["channel"] == "book:ABC-USD"
         assert book["payload"] == [{"side": "buy", "price": "90.00", "quantity": "1.0"}]
 
 
@@ -334,7 +349,7 @@ async def test_unlimited_account_keeps_validation_and_self_trade_rules(exchange)
         "USD": (D(0), D(0)),
         "ABC": (D(0), D(0)),
     }
-    assert not (await exchange.list_trades())["data"]
+    assert not (await exchange.list_trades(instrument_id="ABC-USD"))["data"]
 
 
 @UNLIMITED_CAROL
@@ -369,14 +384,16 @@ def write_config(path, accounts):
     path.write_text(
         json.dumps(
             {
-                "version": 1,
-                "instrument": {
-                    "instrument_id": "ABC-USD",
-                    "base_asset": "ABC",
-                    "quote_asset": "USD",
-                    "price_increment": "0.01",
-                    "quantity_increment": "0.1",
-                },
+                "version": 2,
+                "instruments": [
+                    {
+                        "instrument_id": "ABC-USD",
+                        "base_asset": "ABC",
+                        "quote_asset": "USD",
+                        "price_increment": "0.01",
+                        "quantity_increment": "0.1",
+                    }
+                ],
                 "accounts": accounts,
             }
         )
@@ -389,9 +406,9 @@ async def test_configured_funding_survives_restart(tmp_path):
     path = write_config(
         tmp_path / "trading.json",
         {
-            "alice": {"cash": "1000", "asset": "0"},
-            "bob": {"cash": "0", "asset": "10", "funding": "funded"},
-            "carol": {"cash": "5", "asset": "1", "funding": "unlimited"},
+            "alice": {"balances": {"USD": "1000", "ABC": "0"}},
+            "bob": {"balances": {"USD": "0", "ABC": "10"}, "funding": "funded"},
+            "carol": {"balances": {"USD": "5", "ABC": "1"}, "funding": "unlimited"},
         },
     )
     Store.create(tmp_path)
@@ -419,13 +436,13 @@ async def test_configured_funding_survives_restart(tmp_path):
 @pytest.mark.parametrize(
     "account",
     [
-        {"cash": "1", "asset": "0", "funding": "infinite"},
-        {"cash": "1", "asset": "0", "funding": "UNLIMITED"},
-        {"cash": "1", "asset": "0", "funding": True},
-        {"cash": "1", "asset": "0", "funding": None},
-        {"cash": "1", "funding": "unlimited"},
-        {"cash": "-1", "asset": "0", "funding": "unlimited"},
-        {"cash": "1", "asset": "0", "funding": "unlimited", "credit": "1"},
+        {"balances": {"USD": "1", "ABC": "0"}, "funding": "infinite"},
+        {"balances": {"USD": "1", "ABC": "0"}, "funding": "UNLIMITED"},
+        {"balances": {"USD": "1", "ABC": "0"}, "funding": True},
+        {"balances": {"USD": "1", "ABC": "0"}, "funding": None},
+        {"balances": {"XYZ": "1"}, "funding": "unlimited"},
+        {"balances": {"USD": "-1", "ABC": "0"}, "funding": "unlimited"},
+        {"balances": {"USD": "1", "ABC": "0"}, "funding": "unlimited", "credit": "1"},
     ],
 )
 def test_invalid_funding_configuration_is_sanitized(tmp_path, account):

@@ -173,26 +173,34 @@ export function holding(balances: Balances, asset: string): Holding {
   return { available, reserved, total: add(available, reserved) };
 }
 
-export function orderRows(state: AccountState): Order[] {
-  return [...state.orders.values()].sort(newestOrder).map((entry) => ({
-    id: entry.orderId,
-    label: entry.orderId.slice(0, 8),
-    side: entry.side,
-    price: entry.price,
-    quantity: entry.quantity,
-    remaining: entry.remaining,
-    status: entry.status,
-  }));
+/** One instrument's orders, newest first. */
+export function orderRows(state: AccountState, instrumentId: string): Order[] {
+  return [...state.orders.values()]
+    .filter((entry) => entry.instrumentId === instrumentId)
+    .sort(newestOrder)
+    .map((entry) => ({
+      id: entry.orderId,
+      label: entry.orderId.slice(0, 8),
+      side: entry.side,
+      price: entry.price,
+      quantity: entry.quantity,
+      remaining: entry.remaining,
+      status: entry.status,
+    }));
 }
 
-export function fillRows(state: AccountState): Fill[] {
-  return [...state.fills.values()].sort(newestFill).map((entry) => ({
-    id: entry.fillId,
-    side: entry.side,
-    price: entry.price,
-    quantity: entry.quantity,
-    time: time(entry.executedAt),
-  }));
+/** One instrument's fills, newest first. */
+export function fillRows(state: AccountState, instrumentId: string): Fill[] {
+  return [...state.fills.values()]
+    .filter((entry) => entry.instrumentId === instrumentId)
+    .sort(newestFill)
+    .map((entry) => ({
+      id: entry.fillId,
+      side: entry.side,
+      price: entry.price,
+      quantity: entry.quantity,
+      time: time(entry.executedAt),
+    }));
 }
 
 export function assets(instrument: WireInstrument) {

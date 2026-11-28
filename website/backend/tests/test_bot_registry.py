@@ -107,7 +107,7 @@ async def test_syntax_errors_say_where(registry):
 async def test_start_and_stop_send_the_bot_runner_commands(registry, redis):
     bot = registry.register("alice", "maker", SOURCE, NOW)
 
-    started = await registry.start("alice", bot.bot_id, NOW)
+    started = await registry.start("alice", bot.bot_id, "QC-EUR", NOW)
     assert (started.desired, started.status) == (Desired.RUNNING, BotStatus.STARTING)
     stopped = await registry.stop("alice", bot.bot_id, LATER)
     assert (stopped.desired, stopped.status) == (Desired.STOPPED, BotStatus.STOPPING)
@@ -117,6 +117,7 @@ async def test_start_and_stop_send_the_bot_runner_commands(registry, redis):
             "type": "start",
             "bot_run_id": str(bot.bot_id),
             "account_id": "alice",
+            "instrument_id": "QC-EUR",
             "strategy": {"id": bot.script_sha256, "name": "maker", "source": SOURCE},
         },
         {"type": "stop", "bot_run_id": str(bot.bot_id)},
@@ -126,7 +127,7 @@ async def test_start_and_stop_send_the_bot_runner_commands(registry, redis):
 async def test_another_accounts_bot_looks_missing(registry, redis):
     bot = registry.register("alice", "maker", SOURCE, NOW)
     with pytest.raises(UnknownBot):
-        await registry.start("bob", bot.bot_id, NOW)
+        await registry.start("bob", bot.bot_id, "QC-EUR", NOW)
     with pytest.raises(UnknownBot):
         await registry.stop("bob", bot.bot_id, NOW)
     assert await sent_commands(redis) == []
@@ -137,11 +138,11 @@ async def test_a_command_redis_refused_is_sent_again_on_retry(registry, server, 
     bot = registry.register("alice", "maker", SOURCE, NOW)
     server.connected = False
     with pytest.raises(BotRunnerUnavailable):
-        await registry.start("alice", bot.bot_id, NOW)
+        await registry.start("alice", bot.bot_id, "QC-EUR", NOW)
     # The wish is recorded; asking again delivers the command.
     assert registry.bots("alice")[0].desired is Desired.RUNNING
     server.connected = True
-    await registry.start("alice", bot.bot_id, LATER)
+    await registry.start("alice", bot.bot_id, "QC-EUR", LATER)
     assert [c["type"] for c in await sent_commands(redis)] == ["start"]
 
 
@@ -150,7 +151,7 @@ async def test_a_command_redis_refused_is_sent_again_on_retry(registry, server, 
 
 async def test_reports_update_the_status_in_stream_order(registry, runner, redis):
     bot = registry.register("alice", "maker", SOURCE, NOW)
-    await registry.start("alice", bot.bot_id, NOW)
+    await registry.start("alice", bot.bot_id, "QC-EUR", NOW)
     await report(redis, bot.bot_id, "running", LATER)
     await report(redis, bot.bot_id, "failed", LATER, "callback timed out")
 
@@ -167,7 +168,7 @@ async def test_reports_update_the_status_in_stream_order(registry, runner, redis
 
 async def test_a_report_older_than_the_last_request_is_ignored(registry, runner, redis):
     bot = registry.register("alice", "maker", SOURCE, NOW)
-    await registry.start("alice", bot.bot_id, LATER)
+    await registry.start("alice", bot.bot_id, "QC-EUR", LATER)
     # The `stopped` of an earlier run arrives after the new start.
     await report(redis, bot.bot_id, "stopped", NOW)
     assert not registry.apply(await anext(runner.reports()))
@@ -176,7 +177,7 @@ async def test_a_report_older_than_the_last_request_is_ignored(registry, runner,
 
 async def test_malformed_and_foreign_reports_are_skipped(registry, runner, redis):
     bot = registry.register("alice", "maker", SOURCE, NOW)
-    await registry.start("alice", bot.bot_id, NOW)
+    await registry.start("alice", bot.bot_id, "QC-EUR", NOW)
     await redis.xadd(STATUS, {"status": "not json"})
     await report(redis, "not-a-number", "running", LATER)
     await report(redis, bot.bot_id, "starting", LATER)  # not the runner's state
@@ -205,7 +206,7 @@ async def test_an_account_keeps_at_most_ten_bots(registry):
 
 async def test_a_running_bot_must_be_stopped_before_deleting(registry):
     bot = registry.register("alice", "maker", SOURCE, NOW)
-    await registry.start("alice", bot.bot_id, NOW)
+    await registry.start("alice", bot.bot_id, "QC-EUR", NOW)
     with pytest.raises(BotRunning):
         registry.delete("alice", bot.bot_id)
     await registry.stop("alice", bot.bot_id, LATER)

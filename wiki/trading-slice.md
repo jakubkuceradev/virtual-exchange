@@ -73,24 +73,52 @@ observations are unchanged. Funding is not yet exposed over the API; the
 ranking data slice publishes it so the website can exclude unlimited (operator
 bot) accounts, as decided in [competition](/competition.md#bot-exclusion).
 
+## Instruments
+
+Decided 2026-11-28: one exchange runs several instruments. Each has its own
+book (a `MatchingEngine`), trades, candles and market channels; accounts and
+balances are shared. A balance is per asset (`EUR`, `QC`, `QCX`, ...), so one
+cash balance pays for every instrument quoted in it and a resting buy holds
+cash that no other instrument can use. All instruments are quoted in one
+currency (EUR), which keeps valuation a plain sum; nothing enforces it.
+
+- **Units:** each asset has one integer unit in the ledger, the largest
+  increment that every quantity of it (as a base asset) and every cash amount
+  of it (price increment × quantity increment, as a quote asset) is a whole
+  multiple of. The store keeps balances as exact decimals, so adding an
+  instrument with finer increments never changes what a stored balance means.
+- **Trade IDs** stay one numeric sequence across instruments; `/trades`,
+  candles and the `trades:<id>` channel each show one instrument's.
+- **instrument_id is required** on `/book`, `/trades` and `/candles` (400
+  `invalid_request` without it, `invalid_instrument` for an unknown one), and
+  market channels are `book:<instrument_id>` and `trades:<instrument_id>`;
+  bare `book` and `trades` are refused. `/instruments` lists them all.
+- **Changes:** instruments may be added to an existing store; removing or
+  changing one refuses startup.
+
 ## Configuration
 
-`Exchange.from_config(path=...)` loads this private JSON shape:
+`Exchange.from_config(path=...)` loads this private JSON shape (version 2;
+version 1 is refused):
 
 ```json
-{"version": 1, "instrument": {
-  "instrument_id": "ABC-USD", "base_asset": "ABC", "quote_asset": "USD",
-  "price_increment": "0.01", "quantity_increment": "0.1"
-}, "accounts": {
-  "alice": {"cash": "1000", "asset": "0"},
-  "bob": {"cash": "0", "asset": "10"},
-  "market-maker": {"cash": "0", "asset": "0", "funding": "unlimited"}
+{"version": 2, "instruments": [
+  {"instrument_id": "QC-EUR", "base_asset": "QC", "quote_asset": "EUR",
+   "price_increment": "0.01", "quantity_increment": "0.1"},
+  {"instrument_id": "QCX-EUR", "base_asset": "QCX", "quote_asset": "EUR",
+   "price_increment": "0.1", "quantity_increment": "0.001"}
+], "accounts": {
+  "alice": {"balances": {"EUR": "1000"}},
+  "bob": {"balances": {"QC": "10", "QCX": "1"}},
+  "market-maker": {"funding": "unlimited"}
 }}
 ```
 
-`funding` is optional (`funded` or `unlimited`). Allocations apply when an account
-is new to the store; afterwards persisted balances win, and changing an existing
-account's funding or the instrument refuses startup.
+`balances` name assets of the listed instruments; an omitted asset starts at
+zero. `funding` is optional (`funded` or `unlimited`). Allocations apply when an
+account is new to the store; afterwards persisted balances win, and changing an
+existing account's funding, or removing or changing an instrument, refuses
+startup.
 
 All amounts are strings, finite, nonnegative and exactly aligned to the relevant
 units. Invalid configuration fails with sanitized errors. The examples are
@@ -133,13 +161,14 @@ Use one Uvicorn worker: state is process-local, not shared between workers.
 | GET /orders, /fills, /balances | read; own observations only |
 | GET /account/snapshot | read; coherent balances, orders, fill watermark and channel baselines (`{"orders": n, "fills": n}`) |
 | GET /accounts | observe_accounts; every account at one commit (see below) |
-| GET /instruments, /book, /trades, /candles | public, ignores optional credentials |
+| GET /instruments | public; every instrument |
+| GET /book, /trades, /candles ?instrument_id= | public, ignores optional credentials; one instrument (required) |
 
-`GET /candles?granularity=60[&start&end]` returns the last 300 one-minute
+`GET /candles?instrument_id=&granularity=60[&start&end]` returns the last 300 one-minute
 buckets of actual executions (`start`, `open`, `high`, `low`, `close`,
 `volume`; empty buckets omitted), oldest first, with `process_id`, `commit_id`
-and `through_trade_id`, the last trade they include. Trades with a greater ID
-extend them exactly. `start`/`end` must carry a timezone and filter bucket
+`instrument_id` and `through_trade_id`, the last trade they include. That
+instrument's trades with a greater ID extend them exactly. `start`/`end` must carry a timezone and filter bucket
 starts to `[start, end)`. Other granularities return `400
 unsupported_granularity`. Candles live in memory, update per commit, and are
 rebuilt at startup from the last 300 minutes of stored trades (found by binary
@@ -183,7 +212,7 @@ privacy, disabled trading, and authentication before malformed-body parsing.
 the `/balances` envelope (`process_id`, `commit_id`, `data`). Each row has
 `account_id`, `funding` (`funded`/`unlimited`), `created_at` (UTC ISO 8601, when
 the store first recorded the account; accounts in one startup share it) and
-total `cash` (quote asset) and `asset` (base asset), reserved amounts included,
+`totals`, an object with every asset's total, reserved amounts included,
 and `fill_count`, the number of fills the account has ever received (eligibility
 needs a fill in the period, and totals alone can miss fills that net out).
 Unlimited accounts may be negative; bot accounts are listed and consumers
@@ -202,7 +231,7 @@ website backend ([competition](/competition.md)).
 Connect to /ws and subscribe once within 5 seconds:
 
 ```json
-{"type":"subscribe","channels":["book","trades","orders","fills"],"token":"<private token>"}
+{"type":"subscribe","channels":["book:QC-EUR","trades:QC-EUR","orders","fills"],"token":"<private token>"}
 ```
 
 Public-only book/trades/news subscriptions need no token; news is described in

@@ -44,6 +44,9 @@ export const mockInstrument: Instrument = {
   quantityIncrement: '1',
 };
 
+/** The demo simulates one market, so there is nothing to switch to. */
+const mockInstruments: readonly Instrument[] = [mockInstrument];
+
 const CANDLE_INTERVAL = 15 * 60 * 1000;
 // Local wall-clock times so axis labels read 09:00–14:45 in any time zone.
 const CANDLE_START = new Date(2026, 10, 7, 9, 0).getTime();
@@ -218,6 +221,7 @@ export function useMockSource(): TradingSource {
     },
     market: {
       status: 'ready',
+      instruments: mockInstruments,
       instrument: mockInstrument,
       book: {
         bids: book.bids.map(([price, size]) => ({
@@ -282,6 +286,7 @@ export function useMockSource(): TradingSource {
         return result;
       },
     },
+    selectInstrument: () => {},
     session: null,
     notice: null,
     competition: sampleCompetition(

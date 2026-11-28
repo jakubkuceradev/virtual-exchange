@@ -45,9 +45,9 @@ def state_dir(tmp_path):
     return tmp_path
 
 
-def reopen(state_dir, allocations=None, funding=None, instrument=INSTRUMENT):
+def reopen(state_dir, allocations=None, funding=None, instruments=(INSTRUMENT,)):
     return Exchange(
-        instrument=instrument,
+        instruments=instruments,
         allocations=harness.ALLOCATIONS if allocations is None else allocations,
         funding=funding,
         store=Store.open(state_dir),
@@ -225,7 +225,7 @@ async def test_restart_identity_counters_and_cursors(state_dir):
     await exchange.publish_news(identity=harness.PUBLISHER, draft=NewsDraft("one"))
     before = await exchange.get_account_snapshot(identity=alice)
     cursor = (await exchange.list_orders(identity=alice, limit=1))["next_cursor"]
-    trades = (await exchange.list_trades())["data"]
+    trades = (await exchange.list_trades(instrument_id="ABC-USD"))["data"]
     exchange.close()
 
     exchange = reopen(state_dir)
@@ -244,7 +244,7 @@ async def test_restart_identity_counters_and_cursors(state_dir):
     }
     with pytest.raises(TradingError, match="invalid_cursor"):
         await exchange.list_orders(identity=alice, cursor=cursor)
-    assert (await exchange.list_trades())["data"] == trades
+    assert (await exchange.list_trades(instrument_id="ABC-USD"))["data"] == trades
 
     await exchange.submit_order(identity=bob, order=sell())
     cancel = await exchange.cancel_order(
@@ -256,7 +256,9 @@ async def test_restart_identity_counters_and_cursors(state_dir):
     assert cancel.commit_id == 8
     await exchange.submit_order(identity=bob, order=sell())
     await exchange.submit_order(identity=alice, order=buy())
-    assert (await exchange.list_trades())["data"][0].trade_id == "4"
+    assert (await exchange.list_trades(instrument_id="ABC-USD"))["data"][
+        0
+    ].trade_id == "4"
     fills = await exchange.list_fills(identity=alice)
     assert fills["high_watermark"] == 4
     item = await exchange.publish_news(
@@ -305,17 +307,18 @@ async def test_persisted_state_wins_over_configuration(state_dir):
     exchange = reopen(
         state_dir,
         allocations={
-            "alice": (D(1), D(1)),
-            "dave": (D(7), D(3)),
+            "alice": {"USD": D(1), "ABC": D(1)},
+            "dave": {"USD": D(7), "ABC": D(3)},
         },
     )
     balances = await exchange.get_balances(identity=identity("alice"))
-    assert [(b.available, b.reserved) for b in balances] == [
-        (D(4900), D(0)),
-        (D(21), D(0)),
+    # Balances are listed by asset name.
+    assert [(b.asset_id, b.available, b.reserved) for b in balances] == [
+        ("ABC", D(21), D(0)),
+        ("USD", D(4900), D(0)),
     ]
     dave = await exchange.get_balances(identity=identity("dave"))
-    assert [b.available for b in dave] == [D(7), D(3)]
+    assert [b.available for b in dave] == [D(3), D(7)]
     # Removed from configuration, bob keeps his balances and keeps trading.
     await exchange.submit_order(identity=identity("bob"), order=sell("101"))
     exchange.close()
@@ -326,7 +329,7 @@ async def test_persisted_state_wins_over_configuration(state_dir):
     [
         ({"instrument": {"price_increment": D("0.05")}}, "price_increment"),
         ({"instrument": {"quantity_increment": D("0.1")}}, "quantity_increment"),
-        ({"instrument": {"instrument_id": "XYZ-USD"}}, "instrument_id"),
+        ({"instrument": {"instrument_id": "XYZ-USD"}}, "ABC-USD was removed"),
         ({"funding": {"bob": Funding.UNLIMITED}}, "funding for account 'bob'"),
     ],
 )
@@ -338,7 +341,7 @@ def test_conflicting_configuration_refuses_and_leaves_store(state_dir, change, m
     with pytest.raises(StoreConflict, match=message):
         reopen(
             state_dir,
-            instrument=replace(INSTRUMENT, **change.get("instrument", {})),
+            instruments=(replace(INSTRUMENT, **change.get("instrument", {})),),
             funding=change.get("funding"),
         )
     assert digest(state_dir) == before
@@ -372,13 +375,13 @@ def test_app_requires_state_dir_with_trading_config(tmp_path, monkeypatch):
 async def test_failed_write_stops_trading_and_commits_nothing(state_dir):
     stopped = []
     exchange = Exchange(
-        instrument=INSTRUMENT,
+        instruments=(INSTRUMENT,),
         allocations=harness.ALLOCATIONS,
         store=Store.open(state_dir),
         on_store_failure=lambda: stopped.append(True),
     )
     await exchange.submit_order(identity=identity("bob"), order=sell())
-    subscription = await exchange.subscribe(channels=frozenset({"trades"}))
+    subscription = await exchange.subscribe(channels=frozenset({"trades:ABC-USD"}))
 
     def broken(**_):
         raise sqlite3.OperationalError("disk I/O error")
@@ -392,8 +395,10 @@ async def test_failed_write_stops_trading_and_commits_nothing(state_dir):
         await exchange.get_balances(identity=identity("alice"))
     exchange.close()
     exchange = reopen(state_dir)
-    assert (await exchange.list_trades())["data"] == ()
-    assert (await exchange.get_order_book()).asks[0].quantity == D(1)
+    assert (await exchange.list_trades(instrument_id="ABC-USD"))["data"] == ()
+    assert (await exchange.get_order_book(instrument_id="ABC-USD")).asks[
+        0
+    ].quantity == D(1)
     exchange.close()
 
 

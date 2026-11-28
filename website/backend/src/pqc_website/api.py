@@ -94,8 +94,9 @@ def _period(standings: Standings) -> dict:
 async def sample(competition: Competition, client: ExchangeClient) -> None:
     """Take one exchange sample and feed it to the competition."""
     accounts = await client.accounts()
-    price = await client.price()
-    competition.observe(datetime.now(UTC), accounts, price)
+    markets = await client.markets()
+    prices = {m.instrument_id: await client.price(m.instrument_id) for m in markets}
+    competition.observe(datetime.now(UTC), accounts, markets, prices)
 
 
 async def run_sampler(
@@ -182,6 +183,12 @@ def _read_secret(variable: str, what: str) -> str:
     return secret
 
 
+class StartBot(BaseModel):
+    """The body of POST /bots/{id}/start."""
+
+    instrument_id: str
+
+
 class NewBot(BaseModel):
     """The body of POST /bots."""
 
@@ -199,6 +206,7 @@ def _bot(bot: Bot) -> dict:
         "status": None if bot.status is None else bot.status.value,
         "status_reason": bot.status_reason,
         "status_at": _time(bot.status_at),
+        "instrument_id": bot.instrument_id,
     }
 
 
@@ -294,7 +302,7 @@ def create_app(
         snapshot = ready().snapshot
         if (
             snapshot is None
-            or snapshot.mark is None
+            or not any(mark is not None for mark in snapshot.marks.values())
             or datetime.now(UTC) - snapshot.computed_at > STALE_AFTER
         ):
             raise _Error("rankings_unavailable", 503)
@@ -468,12 +476,24 @@ def create_app(
 
     @app.post("/bots/{bot_id}/start")
     async def start_bot(
-        bot_id: int, authorization: Annotated[str | None, Header()] = None
+        bot_id: int,
+        body: StartBot,
+        authorization: Annotated[str | None, Header()] = None,
     ) -> dict:
-        """Ask for the bot to run; `status` follows the bot runner's reports."""
+        """Ask for the bot to run on an instrument; `status` follows the bot
+        runner's reports."""
         account = await caller(authorization)
+        bots = registry()
+        try:
+            listed = await exchange.instrument_ids()
+        except ExchangeUnavailable:
+            raise _Error("exchange_unavailable", 503) from None
+        if body.instrument_id not in listed:
+            raise _Error("unknown_instrument", 422)
         with _bot_errors():
-            bot = await registry().start(account, bot_id, datetime.now(UTC))
+            bot = await bots.start(
+                account, bot_id, body.instrument_id, datetime.now(UTC)
+            )
         return _bot(bot)
 
     @app.post("/bots/{bot_id}/stop")

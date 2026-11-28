@@ -140,17 +140,24 @@ export function harness(options: { frames?: 'sync' | 'manual' } = {}) {
   };
 }
 
-export const instruments = (process = 'process-1') => ({
+const QC = {
+  instrument_id: 'QC-EUR',
+  base_asset: 'QC',
+  quote_asset: 'EUR',
+  price_increment: '0.01',
+  quantity_increment: '0.1',
+};
+const QCX = {
+  instrument_id: 'QCX-EUR',
+  base_asset: 'QCX',
+  quote_asset: 'EUR',
+  price_increment: '0.1',
+  quantity_increment: '0.001',
+};
+/** GET /instruments reply; `both` lists a second instrument, QCX-EUR. */
+export const instruments = (process = 'process-1', both = false) => ({
   process_id: process,
-  data: [
-    {
-      instrument_id: 'QC-EUR',
-      base_asset: 'QC',
-      quote_asset: 'EUR',
-      price_increment: '0.01',
-      quantity_increment: '0.1',
-    },
-  ],
+  data: both ? [QC, QCX] : [QC],
 });
 export const page = (data: unknown[], process = 'process-1') => ({
   process_id: process,

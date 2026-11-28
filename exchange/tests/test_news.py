@@ -29,8 +29,11 @@ def anyio_backend():
 
 def new_exchange():
     return Exchange(
-        instrument=Instrument("ABC-USD", "ABC", "USD", D("0.01"), D("0.1")),
-        allocations={"alice": (D(1000), D(3)), "bob": (D(0), D(10))},
+        instruments=(Instrument("ABC-USD", "ABC", "USD", D("0.01"), D("0.1")),),
+        allocations={
+            "alice": {"USD": D(1000), "ABC": D(3)},
+            "bob": {"USD": D(0), "ABC": D(10)},
+        },
     )
 
 
@@ -214,7 +217,10 @@ def test_list_newest_first_pagination_and_filter(api):
 
 def test_channel_matches_list_and_reconnect_recovers(api):
     with api.websocket_connect("/ws") as socket:
-        assert subscribe(socket, ["news", "trades"]) == {"news": 0, "trades": 0}
+        assert subscribe(socket, ["news", "trades:ABC-USD"]) == {
+            "news": 0,
+            "trades:ABC-USD": 0,
+        }
         for i in range(3):
             publish(api, headline=f"live{i}")
         live = [socket.receive_json() for _ in range(3)]
@@ -244,7 +250,7 @@ def test_channel_matches_list_and_reconnect_recovers(api):
 
 def test_news_leaves_trading_channels_untouched(api):
     with api.websocket_connect("/ws") as socket:
-        before = subscribe(socket, ["book", "trades"])
+        before = subscribe(socket, ["book:ABC-USD", "trades:ABC-USD"])
         for _ in range(3):  # Book snapshot markers.
             socket.receive_json()
         publish(api)
@@ -259,10 +265,10 @@ def test_news_leaves_trading_channels_untouched(api):
             },
         )
         update = socket.receive_json()
-    assert before == {"book": 0, "trades": 0}
+    assert before == {"book:ABC-USD": 0, "trades:ABC-USD": 0}
     # The news item was not delivered, and the book sequence did not skip.
     assert (update["channel"], update["sequence"], update["commit_id"]) == (
-        "book",
+        "book:ABC-USD",
         1,
         1,
     )
