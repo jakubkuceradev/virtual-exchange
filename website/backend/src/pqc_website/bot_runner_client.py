@@ -65,12 +65,14 @@ class BotRunnerClient:
         strategy_id: str,
         name: str,
         source: str,
+        instrument_id: str,
     ) -> None:
         await self._send(
             {
                 "type": "start",
                 "bot_run_id": bot_run_id,
                 "account_id": account_id,
+                "instrument_id": instrument_id,
                 "strategy": {"id": strategy_id, "name": name, "source": source},
             }
         )

@@ -132,7 +132,8 @@ with `python -m pqc_website.admin backup-store DEST` (`VACUUM INTO`, one
 consistent copy). Restore by stopping the backend and copying a backup to
 `website.sqlite3` in an empty state directory.
 
-The same file holds the bot registry (schema version 2). A backend refuses a
+The same file holds the bot registry (schema version 3: version 2 added the
+registry, version 3 each bot's instrument). A backend refuses a
 store of an older version; stop it and run
 `python -m pqc_website.admin migrate-store` once, which takes the same
 single-writer lock and upgrades in place. In code (`pqc_website.data_access`), `Database` owns the
@@ -169,7 +170,7 @@ export WEBSITE_BOT_ENGINE_ID=default                                # the defaul
 | --- | --- |
 | GET /bots | caller's bots: `bot_id`, `name`, `created_at`, `script_sha256`, `desired`, `status`, `status_reason`, `status_at` |
 | POST /bots | body `{name, source}`; registers a stopped bot (201). The source is parsed, never run; 422 `invalid_bot_name`, `invalid_strategy` (with `detail`), `strategy_too_large` (256 KiB); 409 `bot_name_taken`, `too_many_bots` (an account keeps at most 10) |
-| POST /bots/{id}/start | records `desired: running`, `status: starting`, then sends the start command; 409 `account_busy` while another bot of the account is wanted running |
+| POST /bots/{id}/start | body `{instrument_id}`, one of the exchange's `/instruments` (422 `unknown_instrument`); records `desired: running`, `status: starting` and the instrument, then sends the start command with it; 409 `account_busy` while another bot of the account is wanted running. A running bot asked to start on another instrument starts again there |
 | POST /bots/{id}/stop | records `desired: stopped` (`stopping` while alive, else `stopped`), then sends the stop command |
 | DELETE /bots/{id} | removes a bot whose `desired` is `stopped` (204); 409 `bot_running` otherwise. Its strategy file is deleted once no other bot uses it |
 

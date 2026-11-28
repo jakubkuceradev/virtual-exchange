@@ -97,10 +97,13 @@ class BotRegistry:
 
     # ---- Starting and stopping ----
 
-    async def start(self, account_id: str, bot_id: int, now: datetime) -> Bot:
-        """Record that the user wants the bot running, then tell the runner."""
+    async def start(
+        self, account_id: str, bot_id: int, instrument_id: str, now: datetime
+    ) -> Bot:
+        """Record that the user wants the bot running on an instrument, then
+        tell the runner. The caller checks that the exchange lists it."""
         self._owned(account_id, bot_id)
-        bot = self._store.request_start(bot_id, now)
+        bot = self._store.request_start(bot_id, instrument_id, now)
         source = (self._state_dir / bot.script_path).read_text(encoding="utf-8")
         await self._runner.start(
             bot_run_id=str(bot.bot_id),
@@ -108,6 +111,7 @@ class BotRegistry:
             strategy_id=bot.script_sha256,
             name=bot.name,
             source=source,
+            instrument_id=instrument_id,
         )
         return bot
 

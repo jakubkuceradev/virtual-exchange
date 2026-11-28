@@ -82,6 +82,14 @@ class ExchangeClient:
         trades = (await self._json("/trades", params={"limit": 1}))["data"]
         return Decimal(trades[0]["price"]) if trades else None
 
+    async def instrument_ids(self) -> frozenset[str]:
+        """The IDs of every instrument the exchange lists."""
+        body = await self._json("/instruments")
+        try:
+            return frozenset(str(item["instrument_id"]) for item in body["data"])
+        except (KeyError, TypeError) as error:
+            raise ExchangeUnavailable(f"malformed /instruments: {error!r}") from None
+
     async def identity(self, authorization: str) -> str:
         """Resolve a caller's Authorization header to their exchange account."""
         response = await self._get(

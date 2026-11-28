@@ -69,6 +69,9 @@ class FakeExchange:
         if path == "/trades":
             trades = [{"price": p} for p in self.trades]
             return httpx2.Response(200, json={"data": trades})
+        if path == "/instruments":
+            listed = [{"instrument_id": i} for i in ("QC-EUR", "QCX-EUR")]
+            return httpx2.Response(200, json={"process_id": "p", "data": listed})
         if path == "/identity":
             account = TOKENS.get(request.headers.get("Authorization"))
             if account is None:
@@ -237,6 +240,7 @@ def test_frozen_standings_are_listed_and_named_by_local_start(setup):
 ALICE = {"Authorization": "Bearer alice-token"}
 CAROL = {"Authorization": "Bearer carol-token"}
 STRATEGY = "class Maker(BaseStrategy):\n    pass\n"
+START = {"instrument_id": "QC-EUR"}
 
 
 @pytest.fixture
@@ -270,7 +274,7 @@ def test_bot_routes_need_a_token(bots_app):
     app, _ = bots_app
     with TestClient(app) as client:
         assert client.get("/bots").status_code == 401
-        assert client.post("/bots/1/start").status_code == 401
+        assert client.post("/bots/1/start", json=START).status_code == 401
 
 
 def test_a_participant_registers_starts_and_stops_a_bot(bots_app):
@@ -287,7 +291,7 @@ def test_a_participant_registers_starts_and_stops_a_bot(bots_app):
             None,
         )
 
-        started = client.post(f"/bots/{bot['bot_id']}/start", headers=ALICE)
+        started = client.post(f"/bots/{bot['bot_id']}/start", headers=ALICE, json=START)
         assert started.status_code == 200
         assert (started.json()["desired"], started.json()["status"]) == (
             "running",
@@ -327,7 +331,7 @@ def test_bot_errors_have_codes(bots_app):
         assert broken.json()["error"] == "invalid_strategy"
         assert broken.json()["detail"].startswith("Line 1")
 
-        foreign = client.post(f"/bots/{bot['bot_id']}/start", headers=CAROL)
+        foreign = client.post(f"/bots/{bot['bot_id']}/start", headers=CAROL, json=START)
         assert (foreign.status_code, foreign.json()) == (
             404,
             {"error": "unknown_bot"},
@@ -336,8 +340,8 @@ def test_bot_errors_have_codes(bots_app):
         other = client.post(
             "/bots", headers=ALICE, json={"name": "other", "source": STRATEGY}
         ).json()
-        client.post(f"/bots/{bot['bot_id']}/start", headers=ALICE)
-        busy = client.post(f"/bots/{other['bot_id']}/start", headers=ALICE)
+        client.post(f"/bots/{bot['bot_id']}/start", headers=ALICE, json=START)
+        busy = client.post(f"/bots/{other['bot_id']}/start", headers=ALICE, json=START)
         assert (busy.status_code, busy.json()) == (409, {"error": "account_busy"})
 
 
@@ -359,7 +363,7 @@ def test_the_app_applies_bot_runner_reports_in_the_background(tmp_path):
         bot = client.post(
             "/bots", headers=ALICE, json={"name": "maker", "source": STRATEGY}
         ).json()
-        client.post(f"/bots/{bot['bot_id']}/start", headers=ALICE)
+        client.post(f"/bots/{bot['bot_id']}/start", headers=ALICE, json=START)
         status = {
             "bot_run_id": str(bot["bot_id"]),
             "state": "running",
@@ -385,7 +389,7 @@ def test_a_stopped_bot_is_deleted_and_a_running_one_refused(bots_app):
             "/bots", headers=ALICE, json={"name": "maker", "source": STRATEGY}
         ).json()
         path = f"/bots/{bot['bot_id']}"
-        client.post(f"{path}/start", headers=ALICE)
+        client.post(f"{path}/start", headers=ALICE, json=START)
         running = client.delete(path, headers=ALICE)
         assert (running.status_code, running.json()) == (
             409,
@@ -414,3 +418,25 @@ def test_the_eleventh_bot_is_refused(bots_app):
             409,
             {"error": "too_many_bots"},
         )
+
+
+def test_a_bot_starts_on_a_listed_instrument_and_remembers_it(bots_app):
+    app, redis = bots_app
+    with TestClient(app) as client:
+        bot = client.post(
+            "/bots", headers=ALICE, json={"name": "maker", "source": STRATEGY}
+        ).json()
+        assert bot["instrument_id"] is None
+        path = f"/bots/{bot['bot_id']}/start"
+        unknown = client.post(path, headers=ALICE, json={"instrument_id": "NOPE"})
+        assert (unknown.status_code, unknown.json()) == (
+            422,
+            {"error": "unknown_instrument"},
+        )
+        started = client.post(path, headers=ALICE, json={"instrument_id": "QCX-EUR"})
+        assert started.json()["instrument_id"] == "QCX-EUR"
+        listed = client.get("/bots", headers=ALICE).json()["data"][0]
+        assert listed["instrument_id"] == "QCX-EUR"
+        commands = client.portal.call(redis.xrange, "bot-runner:default:commands")
+    sent = json.loads(commands[-1][1]["command"])
+    assert (sent["type"], sent["instrument_id"]) == ("start", "QCX-EUR")
