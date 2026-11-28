@@ -4,7 +4,7 @@ Every store keeps its tables in this one file. The file records its version in
 `PRAGMA user_version`; `MIGRATIONS[n]` upgrades a version-n file to n + 1.
 """
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 COMPETITION_TABLES = """
 CREATE TABLE state (
@@ -64,9 +64,26 @@ BOT_INSTRUMENTS = """
 ALTER TABLE bots ADD COLUMN instrument_id TEXT;
 """
 
-SCHEMA = COMPETITION_TABLES + BOT_REGISTRY_TABLES + BOT_INSTRUMENTS
+MARKS_PER_INSTRUMENT = """
+-- Price samples per instrument. Samples of the single earlier instrument are
+-- dropped (they cover only the last few minutes), and so is the last
+-- observation, whose rows had one cash and one asset amount.
+DROP TABLE marks;
+CREATE TABLE marks (
+    instrument_id TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    price TEXT,
+    PRIMARY KEY (instrument_id, at)
+) WITHOUT ROWID;
+UPDATE state SET body = json_remove(body, '$.last');
+"""
+
+SCHEMA = (
+    COMPETITION_TABLES + BOT_REGISTRY_TABLES + BOT_INSTRUMENTS + MARKS_PER_INSTRUMENT
+)
 
 MIGRATIONS = {
     1: BOT_REGISTRY_TABLES,
     2: BOT_INSTRUMENTS,
+    3: MARKS_PER_INSTRUMENT,
 }

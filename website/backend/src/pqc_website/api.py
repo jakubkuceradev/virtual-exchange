@@ -94,8 +94,9 @@ def _period(standings: Standings) -> dict:
 async def sample(competition: Competition, client: ExchangeClient) -> None:
     """Take one exchange sample and feed it to the competition."""
     accounts = await client.accounts()
-    price = await client.price()
-    competition.observe(datetime.now(UTC), accounts, price)
+    markets = await client.markets()
+    prices = {m.instrument_id: await client.price(m.instrument_id) for m in markets}
+    competition.observe(datetime.now(UTC), accounts, markets, prices)
 
 
 async def run_sampler(
@@ -301,7 +302,7 @@ def create_app(
         snapshot = ready().snapshot
         if (
             snapshot is None
-            or snapshot.mark is None
+            or not any(mark is not None for mark in snapshot.marks.values())
             or datetime.now(UTC) - snapshot.computed_at > STALE_AFTER
         ):
             raise _Error("rankings_unavailable", 503)

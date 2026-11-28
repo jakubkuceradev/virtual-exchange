@@ -116,12 +116,14 @@ def test_a_version_1_store_is_upgraded_by_migrate_store(tmp_path, capsys):
         Database.open(tmp_path)
 
     assert admin(["--state-dir", str(tmp_path), "migrate-store"]) == 0
-    assert "from schema version 1 to 3" in capsys.readouterr().out
+    assert "from schema version 1 to 4" in capsys.readouterr().out
     assert admin(["--state-dir", str(tmp_path), "migrate-store"]) == 0
     assert f"Already at schema version {SCHEMA_VERSION}" in capsys.readouterr().out
 
     database = Database.open(tmp_path)
-    assert database.fetch_one("SELECT price FROM marks") == ("100",)
+    # Version 4 keeps marks per instrument; the single earlier series is dropped.
+    assert database.fetch_one("SELECT count(*) FROM marks") == (0,)
+    assert database.fetch_one("SELECT count(*) FROM baselines") == (0,)
     assert register(BotRegistryStore(database)).bot_id == 1
     # The backend holds the lock, so an upgrade cannot run underneath it.
     with pytest.raises(DatabaseError, match="Another website backend"):

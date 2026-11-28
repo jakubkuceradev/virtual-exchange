@@ -15,7 +15,7 @@ from pqc_website.bot_runner_client import BotRunnerClient
 from pqc_website.data_access.bot_registry_store import BotRegistryStore
 from pqc_website.data_access.competition_store import CompetitionDataStore
 from pqc_website.data_access.database import Database
-from pqc_website.exchange_client import AccountRow, ExchangeClient
+from pqc_website.exchange_client import AccountRow, ExchangeClient, Market
 from pqc_website.service.bot_registry import BotRegistry
 from pqc_website.service.competition import Competition
 
@@ -24,8 +24,19 @@ CREATED = datetime(2026, 1, 1, tzinfo=UTC)
 TOKENS = {"Bearer alice-token": "alice", "Bearer carol-token": "carol"}
 
 
+INSTRUMENTS = [
+    {"instrument_id": "QC-EUR", "base_asset": "QC", "quote_asset": "EUR"},
+    {"instrument_id": "QCX-EUR", "base_asset": "QCX", "quote_asset": "EUR"},
+]
+MARKETS = tuple(Market(*i.values()) for i in INSTRUMENTS)
+
+
 class FakeExchange:
-    """Answer the published exchange routes the backend uses."""
+    """Answer the published exchange routes the backend uses.
+
+    QC-EUR has the book and trades below; QCX-EUR has no market yet. Like the
+    real exchange, market data needs a listed instrument_id.
+    """
 
     def __init__(self):
         self.accounts = [
@@ -39,7 +50,7 @@ class FakeExchange:
 
     def rows(self):
         return [
-            AccountRow(a, f == "funded", CREATED, D(c), D(q), n)
+            AccountRow(a, f == "funded", CREATED, {"EUR": D(c), "QC": D(q)}, n)
             for a, f, c, q, n in self.accounts
         ]
 
@@ -53,25 +64,29 @@ class FakeExchange:
                     "account_id": a,
                     "funding": f,
                     "created_at": CREATED.isoformat(),
-                    "cash": c,
-                    "asset": q,
+                    "totals": {"EUR": c, "QC": q, "QCX": "0"},
                     "fill_count": n,
                 }
                 for a, f, c, q, n in self.accounts
             ]
             return httpx2.Response(200, json={"commit_id": 1, "data": rows})
-        if path == "/book":
-            book = {
-                "bids": [{"price": p, "quantity": "1"} for p in self.bids],
-                "asks": [{"price": p, "quantity": "1"} for p in self.asks],
-            }
-            return httpx2.Response(200, json={"data": book})
-        if path == "/trades":
-            trades = [{"price": p} for p in self.trades]
+        if path in ("/book", "/trades"):
+            instrument = request.url.params.get("instrument_id")
+            if instrument is None:
+                return httpx2.Response(400, json={"error": "invalid_request"})
+            if instrument not in {i["instrument_id"] for i in INSTRUMENTS}:
+                return httpx2.Response(400, json={"error": "invalid_instrument"})
+            qc = instrument == "QC-EUR"
+            if path == "/book":
+                book = {
+                    "bids": [{"price": p, "quantity": "1"} for p in self.bids if qc],
+                    "asks": [{"price": p, "quantity": "1"} for p in self.asks if qc],
+                }
+                return httpx2.Response(200, json={"data": book})
+            trades = [{"price": p} for p in self.trades if qc]
             return httpx2.Response(200, json={"data": trades})
         if path == "/instruments":
-            listed = [{"instrument_id": i} for i in ("QC-EUR", "QCX-EUR")]
-            return httpx2.Response(200, json={"process_id": "p", "data": listed})
+            return httpx2.Response(200, json={"process_id": "p", "data": INSTRUMENTS})
         if path == "/identity":
             account = TOKENS.get(request.headers.get("Authorization"))
             if account is None:
@@ -101,7 +116,7 @@ PRICE = D(100)
 
 
 def tick(competition, fake, now, price=PRICE):
-    competition.observe(now, fake.rows(), price)
+    competition.observe(now, fake.rows(), MARKETS, {"QC-EUR": price})
 
 
 def ranked_state(fake, competition):
@@ -143,17 +158,24 @@ def test_competition_is_unavailable_without_configuration(monkeypatch):
 async def test_sample_reads_published_routes_and_prefers_the_mid(setup):
     fake, competition, exchange, _ = setup
     await sample(competition, exchange)
-    assert competition.snapshot.mark == D(100)
+    assert competition.snapshot.marks == {"QC-EUR": D(100), "QCX-EUR": None}
     fake.asks = []
     fake.trades = ["97"]
     await sample(competition, exchange)
-    assert competition._marks.samples[-1][1] == D(97)
-    assert [r.url.path for r in fake.requests] == [
-        "/accounts",
-        "/book",
-        "/accounts",
-        "/book",
-        "/trades",
+    assert competition._marks["QC-EUR"].samples[-1][1] == D(97)
+    requested = [(r.url.path, r.url.params.get("instrument_id")) for r in fake.requests]
+    assert requested == [
+        ("/accounts", None),
+        ("/instruments", None),
+        ("/book", "QC-EUR"),
+        ("/book", "QCX-EUR"),
+        ("/trades", "QCX-EUR"),  # no book: the last trade instead
+        ("/accounts", None),
+        ("/instruments", None),
+        ("/book", "QC-EUR"),
+        ("/trades", "QC-EUR"),
+        ("/book", "QCX-EUR"),
+        ("/trades", "QCX-EUR"),
     ]
 
 

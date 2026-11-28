@@ -132,8 +132,9 @@ with `python -m pqc_website.admin backup-store DEST` (`VACUUM INTO`, one
 consistent copy). Restore by stopping the backend and copying a backup to
 `website.sqlite3` in an empty state directory.
 
-The same file holds the bot registry (schema version 3: version 2 added the
-registry, version 3 each bot's instrument). A backend refuses a
+The same file holds the bot registry (schema version 4: version 2 added the
+registry, version 3 each bot's instrument, version 4 marks per instrument,
+dropping the earlier single-instrument samples). A backend refuses a
 store of an older version; stop it and run
 `python -m pqc_website.admin migrate-store` once, which takes the same
 single-writer lock and upgrades in place. In code (`pqc_website.data_access`), `Database` owns the

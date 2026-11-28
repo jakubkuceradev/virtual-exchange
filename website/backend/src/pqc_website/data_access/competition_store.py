@@ -36,7 +36,8 @@ class Tick:
     """Everything one sampling tick writes."""
 
     state: dict
-    mark: tuple[datetime, Decimal | None]
+    #: (instrument ID, time, price) price samples; None when it had no price.
+    marks: list[tuple[str, datetime, Decimal | None]]
     prune_marks_before: datetime
     baselines: list[tuple[str, datetime | None, str, Baseline]] = field(
         default_factory=list
@@ -58,12 +59,17 @@ class CompetitionDataStore:
         (body,) = self._db.fetch_one("SELECT body FROM state")
         return json.loads(body)
 
-    def marks(self) -> tuple[tuple[datetime, Decimal | None], ...]:
-        rows = self._db.fetch_all("SELECT at, price FROM marks ORDER BY at")
-        return tuple(
-            (moment(at), None if price is None else Decimal(price))
-            for at, price in rows
+    def marks(self) -> dict[str, tuple[tuple[datetime, Decimal | None], ...]]:
+        """Each instrument's recent price samples, oldest first."""
+        samples: dict[str, list[tuple[datetime, Decimal | None]]] = {}
+        rows = self._db.fetch_all(
+            "SELECT instrument_id, at, price FROM marks ORDER BY instrument_id, at"
         )
+        for instrument_id, at, price in rows:
+            samples.setdefault(instrument_id, []).append(
+                (moment(at), None if price is None else Decimal(price))
+            )
+        return {instrument_id: tuple(rows) for instrument_id, rows in samples.items()}
 
     def baselines(self, period: str, start: datetime | None) -> dict[str, Baseline]:
         rows = self._db.fetch_all(
@@ -82,10 +88,12 @@ class CompetitionDataStore:
         with self._db.transaction() as tx:
             tx.execute("UPDATE state SET body = ?", (json.dumps(tick.state),))
 
-            at, price = tick.mark
-            tx.execute(
-                "INSERT INTO marks VALUES (?, ?)",
-                (micros(at), None if price is None else str(price)),
+            tx.execute_many(
+                "INSERT INTO marks VALUES (?, ?, ?)",
+                [
+                    (instrument_id, micros(at), None if price is None else str(price))
+                    for instrument_id, at, price in tick.marks
+                ],
             )
             tx.execute(
                 "DELETE FROM marks WHERE at < ?", (micros(tick.prune_marks_before),)

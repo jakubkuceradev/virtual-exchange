@@ -7,7 +7,7 @@ import pytest
 
 from pqc_website.data_access.competition_store import CompetitionDataStore
 from pqc_website.data_access.database import Database, DatabaseError
-from pqc_website.exchange_client import AccountRow
+from pqc_website.exchange_client import AccountRow, Market
 from pqc_website.service import periods
 from pqc_website.service.competition import NO_FILLS, NOT_FUNDED, Competition, rank
 from pqc_website.service.marks import MarkWindow
@@ -29,8 +29,12 @@ def opened(directory) -> tuple[Database, Competition]:
     return database, Competition(CompetitionDataStore(database))
 
 
+MARKETS = (Market("QC-EUR", "QC", "EUR"),)
+
+
 def row(account, cash, asset="0", fills=0, funded=True, created=CREATED):
-    return AccountRow(account, funded, created, D(cash), D(asset), fills)
+    totals = {"EUR": D(cash), "QC": D(asset)}
+    return AccountRow(account, funded, created, totals, fills)
 
 
 def at(text):
@@ -110,7 +114,7 @@ PRICE = D(100)
 def run(competition, start, stop, accounts, price=PRICE):
     moment = start
     while moment <= stop:
-        snapshot = competition.observe(moment, accounts, price)
+        snapshot = competition.observe(moment, accounts, MARKETS, {"QC-EUR": price})
         moment += TICK
     return snapshot
 
@@ -184,40 +188,42 @@ def test_boundary_freezes_standings_and_baselines_at_the_boundary(tmp_path):
     # Criterion 6: a restart keeps frozen standings and baselines.
     database, restarted = opened(tmp_path)
     assert restarted.store.frozen(Period.WEEKLY, previous) == frozen
-    snapshot = restarted.observe(WEEK + 5 * TICK, moved, D(100))
+    snapshot = restarted.observe(WEEK + 5 * TICK, moved, MARKETS, {"QC-EUR": D(100)})
     assert snapshot.standings[Period.WEEKLY].rows == ((1, "a", D("0.1")),)
     database.close()
 
 
-def test_no_mark_means_no_valuation_and_series_points_every_ten_minutes():
+def test_an_unpriced_asset_leaves_only_its_holders_unvalued():
     competition = in_memory()
-    snapshot = competition.observe(WEEK + TICK, FIELD, None)
-    assert snapshot.mark is None
+    snapshot = competition.observe(WEEK + TICK, TRADED, MARKETS, {"QC-EUR": None})
+    assert snapshot.marks == {"QC-EUR": None}
+    assert snapshot.values["c"] is None  # holds QC, which has no price yet
+    assert snapshot.values["a"] == D(1100)  # cash needs no price
     assert snapshot.standings[Period.WEEKLY].rows == ()
-    assert set(snapshot.values.values()) == {None}
     run(competition, WEEK + 2 * TICK, WEEK + timedelta(minutes=25), TRADED)
     points = competition.store.series("a", WEEK)
     assert [p for p, _ in points] == [
-        WEEK + 2 * TICK,
+        WEEK + TICK,
         WEEK + timedelta(minutes=10),
         WEEK + timedelta(minutes=20),
     ]
     assert {v for _, v in points} == {D(1100)}
+    assert competition.store.series("c", WEEK)[0][0] == WEEK + timedelta(minutes=10)
 
 
 def test_failed_write_keeps_the_previous_state():
     store = CompetitionDataStore(Database.memory())
     competition = Competition(store)
-    first = competition.observe(WEEK + TICK, TRADED, D(100))
+    first = competition.observe(WEEK + TICK, TRADED, MARKETS, {"QC-EUR": D(100)})
 
     def broken(tick):
         raise OSError("disk full")
 
     store.write = broken
     with pytest.raises(OSError):
-        competition.observe(WEEK + 2 * TICK, FIELD, D(200))
+        competition.observe(WEEK + 2 * TICK, FIELD, MARKETS, {"QC-EUR": D(200)})
     assert competition.snapshot is first
-    assert competition._marks.samples[-1] == (WEEK + TICK, D(100))
+    assert competition._marks["QC-EUR"].samples[-1] == (WEEK + TICK, D(100))
 
 
 def test_store_lifecycle_and_online_backup(tmp_path, capsys):
@@ -248,3 +254,45 @@ def test_store_lifecycle_and_online_backup(tmp_path, capsys):
         (2, "b", D("-0.05")),
     )
     database.close()
+
+
+# ---- Several instruments ----
+
+QCX = Market("QCX-EUR", "QCX", "EUR")
+BOTH = (*MARKETS, QCX)
+
+
+def holder(account, eur, qc="0", qcx="0", fills=1):
+    totals = {"EUR": D(eur), "QC": D(qc), "QCX": D(qcx)}
+    return AccountRow(account, True, CREATED, totals, fills)
+
+
+def test_every_asset_is_valued_at_its_own_instruments_mark(tmp_path):
+    Database.create(tmp_path)
+    database, competition = opened(tmp_path)
+    rows = [holder("a", "100", qc="2", qcx="0.5"), holder("b", "100", qc="1")]
+    prices = {"QC-EUR": D(10), "QCX-EUR": None}
+    snapshot = competition.observe(WEEK + TICK, rows, BOTH, prices)
+    # QCX has no price yet: only its holder is unvalued.
+    assert snapshot.values == {"a": None, "b": D(110)}
+    assert snapshot.marks == {"QC-EUR": D(10), "QCX-EUR": None}
+
+    prices = {"QC-EUR": D(10), "QCX-EUR": D(60000)}
+    snapshot = competition.observe(WEEK + 2 * TICK, rows, BOTH, prices)
+    # 100 EUR + 2 QC at 10 + 0.5 QCX at 60000.
+    assert snapshot.values["a"] == D(30120)
+    database.close()
+
+    # Each instrument's samples survive a restart and keep weighting the mark.
+    database, restarted = opened(tmp_path)
+    assert set(restarted._marks) == {"QC-EUR", "QCX-EUR"}
+    snapshot = restarted.observe(WEEK + 3 * TICK, rows, BOTH, {"QC-EUR": D(10)})
+    assert snapshot.marks["QCX-EUR"] == D(60000)  # no new price: the mark holds
+    database.close()
+
+
+def test_instruments_in_different_currencies_are_refused():
+    competition = in_memory()
+    usd = Market("QC-USD", "QC", "USD")
+    with pytest.raises(ValueError, match="one quote currency"):
+        competition.observe(WEEK + TICK, FIELD, (*MARKETS, usd), {})
