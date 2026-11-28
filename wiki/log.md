@@ -2,6 +2,8 @@
 
 ## 2026-11-28
 
+* **Redis for bots (Compose)**: Added Redis and the bot-runner image to the root `compose.yaml` under the `bots` profile: Redis only on the internal `bus` network, ACL users built from password files at startup, append-only persistence; documented in deployment images.
+
 * **Redis transport**: Decided Redis runs on an internal Docker network over TCP (not a shared Unix socket), with per-role ACL users (backend writes commands and reads status; each engine reads its own commands and writes status), passwords as files and an append-only file. Added the bot-runner image (UID 10001, heartbeat-file health check).
 
 * **Bot status reporting**: Decided the engine reports each bot run as `running` (worker loaded, session synchronised, `on_start` ran), `failed` (with reason) or `stopped` on one shared Redis stream, `bot-runner:status`; the latest entry per bot run is its state. Closes the reporting open question. The sandbox is deferred to the deployment stage.

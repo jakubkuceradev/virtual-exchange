@@ -1,13 +1,13 @@
 ---
 type: Reference
 title: Deployment Images
-description: What the exchange, website-backend and website images expect at runtime, the /exchange forwarding rule, and how they are published.
+description: What the exchange, website-backend, website and bot-runner images expect at runtime, the /exchange forwarding rule, Redis for bots, and how images are published.
 tags: [deployment, containers]
 ---
 
 # Deployment images
 
-This repository builds and publishes three images and owns their runtime
+This repository builds and publishes four images and owns their runtime
 contract. Where and how they run is the operator's concern and lives in the
 operator's private infrastructure repository, not here.
 
@@ -23,6 +23,7 @@ That is why their GHCR packages may be public.
 | `exchange` | 8000 | `GET /health` | `EXCHANGE_AUTH_CONFIG`, `EXCHANGE_TRADING_CONFIG` | `/var/lib/virtual-exchange` (`EXCHANGE_STATE_DIR`, set by the image) |
 | `website-backend` | 8000 | `GET /health` | `WEBSITE_STATE_DIR`, `WEBSITE_EXCHANGE_TOKEN_FILE`, `WEBSITE_EXCHANGE_URL` | `/var/lib/virtual-exchange-website` when `WEBSITE_STATE_DIR` points there |
 | `website` | 8080 | `GET /healthz` (website only) | `EXCHANGE_UPSTREAM`, `WEBSITE_BACKEND_UPSTREAM` (both required) | none |
+| `bot-runner` | none | heartbeat file fresh within 30 s | `EXCHANGE_URL`, `REDIS_URL` (names the ACL user), `REDIS_PASSWORD_FILE`, `BOT_TOKENS_DIR`, `ENGINE_ID` | none |
 
 - **exchange:** each variable names a JSON file
   ([authentication](/authentication.md), [funded trading](/trading-slice.md))
@@ -50,6 +51,34 @@ That is why their GHCR packages may be public.
   Hashed assets are cached immutably; `index.html` is `no-cache`. Caddy was
   chosen for WebSocket pass-through without short idle timeouts or buffering
   and for easy non-root operation.
+- **bot-runner:** runs the engine (`bot-runner engine`); see
+  [bot runner](/bot-runner.md). It needs the exchange, Redis, the password of
+  its Redis ACL user as a file, and one exchange token file per bot account in
+  `BOT_TOKENS_DIR` (until bot session grants exist), all readable by UID 10001.
+
+## Redis for bots
+
+The website backend and bot engines talk through Redis on an internal network
+([inter-service communication](/architecture-principles.md)). The root
+`compose.yaml` runs Redis and the bot-runner under the `bots` profile, so the
+default stack and the CI container check are unchanged:
+
+- `redis` (pinned official image) joins only the internal network `bus`, which
+  has no published ports and which the exchange does not join.
+  `redis/start.sh` builds the ACL users `backend`, `engine-default` and
+  `health` from SHA-256 digests of the password files, refuses an empty one,
+  and disables the default user; `redis/redis.conf` keeps an append-only file
+  in the `redis-data` volume.
+- `bot-runner` joins `default` (to reach the exchange) and `bus`.
+- Locally, `redis/dev-secrets.sh` creates `.secrets/` (ignored by git) with the
+  two Redis passwords; bot account tokens go in
+  `.secrets/bot-tokens/<account_id>`; then run
+  `docker compose --profile bots up --build`. The backend is not wired to Redis
+  yet: it gets the `redis-backend-password` secret and the `bus` network when it
+  starts sending commands.
+
+A real deployment supplies its own secrets with restrictive permissions and
+adds an ACL user per additional engine ID.
 
 ## Forwarding paths
 

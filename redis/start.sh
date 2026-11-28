@@ -1,0 +1,43 @@
+#!/bin/sh
+# Build the ACL from the password files, then start Redis as the redis user.
+#
+# Writing a command stream amounts to running code (start commands carry the
+# strategy source), so every role gets only what it needs:
+#   backend         writes bot-runner:*:commands, reads bot-runner:status
+#   engine-default  reads bot-runner:default:commands, writes bot-runner:status
+#   health          PING only, for the container health check
+#   default         disabled
+# Only SHA-256 digests of the passwords are written, to a private file.
+set -eu
+
+SECRETS_DIR=${SECRETS_DIR:-/run/secrets}
+ACL_FILE=${ACL_FILE:-/tmp/users.acl}
+
+digest() {
+    file="$SECRETS_DIR/$1"
+    password=$(tr -d '\r\n' < "$file")
+    if [ -z "$password" ]; then
+        echo "start.sh: $file is empty" >&2
+        exit 1
+    fi
+    printf '%s' "$password" | sha256sum | cut -d' ' -f1
+}
+
+backend=$(digest redis-backend-password)
+engine=$(digest redis-engine-password)
+
+umask 077
+cat > "$ACL_FILE" <<EOF
+user default off
+user backend on #$backend resetchannels -@all +ping +client|setinfo +xadd +xread +xrange +xrevrange %W~bot-runner:*:commands %R~bot-runner:status
+user engine-default on #$engine resetchannels -@all +ping +client|setinfo +xadd +xread %R~bot-runner:default:commands %W~bot-runner:status
+user health on nopass resetchannels -@all +ping
+EOF
+
+if [ "${ACL_ONLY:-}" = 1 ]; then
+    exit 0  # for checking the generated file without starting Redis
+fi
+chown redis:redis "$ACL_FILE"
+# The image's entrypoint fixes /data ownership and drops to the redis user.
+exec docker-entrypoint.sh redis-server /usr/local/etc/redis/redis.conf \
+    --aclfile "$ACL_FILE"

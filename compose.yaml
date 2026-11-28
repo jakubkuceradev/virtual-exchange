@@ -7,6 +7,7 @@ services:
     restart: unless-stopped
     volumes:
       - exchange-state:/var/lib/virtual-exchange
+    # Only the default network: the exchange cannot reach Redis.
   website-backend:
     build: ./website/backend
     ports:
@@ -22,5 +23,56 @@ services:
     ports:
       - "127.0.0.1:${WEBSITE_PORT:-8080}:8080"
 
+  # ---- Bots (`docker compose --profile bots up`; secrets: redis/dev-secrets.sh)
+
+  redis:
+    image: redis:7.4.2
+    profiles: [bots]
+    # Builds the ACL users from the password files, then starts Redis.
+    entrypoint: ["sh", "/usr/local/etc/redis/start.sh"]
+    volumes:
+      - ./redis:/usr/local/etc/redis:ro
+      - redis-data:/data
+    secrets: [redis-backend-password, redis-engine-password]
+    networks: [bus]  # internal only; no published port
+    healthcheck:
+      test: ["CMD", "redis-cli", "--user", "health", "--pass", "none", "--no-auth-warning", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+  bot-runner:
+    build: ./bot-runner
+    profiles: [bots]
+    environment:
+      EXCHANGE_URL: http://api:8000
+      REDIS_URL: redis://engine-default@redis:6379/0
+      REDIS_PASSWORD_FILE: /run/secrets/redis-engine-password
+      ENGINE_ID: default
+      BOT_TOKENS_DIR: /run/bot-tokens
+    volumes:
+      - ./.secrets/bot-tokens:/run/bot-tokens:ro
+    secrets: [redis-engine-password]
+    networks: [default, bus]  # the exchange on default, Redis on bus
+    depends_on:
+      api:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+networks:
+  # No route outside and no published ports: only services attached to it,
+  # never the exchange, can reach Redis.
+  bus:
+    internal: true
+
+secrets:
+  redis-backend-password:
+    file: ./.secrets/redis-backend-password
+  redis-engine-password:
+    file: ./.secrets/redis-engine-password
+
 volumes:
   exchange-state:
+  redis-data:
