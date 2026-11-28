@@ -10,8 +10,9 @@ from fastapi.testclient import TestClient
 
 from pqc_website.api import create_app, sample
 from pqc_website.competition import Competition
+from pqc_website.data_access.competition_store import CompetitionDataStore
+from pqc_website.data_access.database import Database
 from pqc_website.exchange_client import AccountRow, ExchangeClient
-from pqc_website.store import Store
 
 D = Decimal
 CREATED = datetime(2026, 1, 1, tzinfo=UTC)
@@ -82,7 +83,7 @@ def setup():
     http = httpx2.AsyncClient(
         transport=httpx2.MockTransport(fake), base_url="http://exchange"
     )
-    competition = Competition(Store.memory())
+    competition = Competition(CompetitionDataStore(Database.memory()))
     exchange = ExchangeClient(http, "observer")
     app = create_app(competition=competition, exchange=exchange, sample_interval=None)
     return fake, competition, exchange, app

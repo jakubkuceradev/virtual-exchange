@@ -132,6 +132,15 @@ with `python -m pqc_website.admin backup-store DEST` (`VACUUM INTO`, one
 consistent copy). Restore by stopping the backend and copying a backup to
 `website.sqlite3` in an empty state directory.
 
+The same file holds the bot registry (schema version 2). A backend refuses a
+store of an older version; stop it and run
+`python -m pqc_website.admin migrate-store` once, which takes the same
+single-writer lock and upgrades in place. In code (`pqc_website.data_access`), `Database` owns the
+file (lock, transactions, versions, backup); `CompetitionDataStore` and
+`BotRegistryStore` hold only their queries. The registry keeps, per bot, what
+the user asked for (`desired`) separately from what the bot runner last
+reported (`status`), and an account may want at most one bot running.
+
 | Route | Result |
 | --- | --- |
 | GET /competition/leaderboard | public; `computed_at` and per period `start`, `end`, `participant_count`, `rows` of `rank`, `account_id`, `return_percent` |

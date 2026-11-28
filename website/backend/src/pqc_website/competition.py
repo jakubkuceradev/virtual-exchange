@@ -13,10 +13,16 @@ from datetime import datetime, timedelta
 from decimal import Decimal, localcontext
 
 from pqc_website import periods
+from pqc_website.data_access.competition_store import (
+    Baseline,
+    CompetitionDataStore,
+    Frozen,
+    Tick,
+)
+from pqc_website.data_access.database import micros, moment
 from pqc_website.exchange_client import AccountRow
 from pqc_website.marks import PRECISION, WINDOW, MarkWindow
 from pqc_website.periods import CALENDAR, Period
-from pqc_website.store import Baseline, Frozen, Store, Tick, micros, moment
 
 _log = logging.getLogger(__name__)
 
@@ -91,7 +97,7 @@ def _return(value: Decimal | None, baseline: Baseline | None) -> Decimal | None:
 class Competition:
     """Own the competition state; persist through `store` before applying."""
 
-    def __init__(self, store: Store) -> None:
+    def __init__(self, store: CompetitionDataStore) -> None:
         self._store = store
         state = store.state()
         self._marks = MarkWindow(store.marks())
@@ -113,7 +119,7 @@ class Competition:
         self.snapshot: Snapshot | None = None
 
     @property
-    def store(self) -> Store:
+    def store(self) -> CompetitionDataStore:
         return self._store
 
     def observe(

@@ -16,13 +16,14 @@ from fastapi.responses import JSONResponse
 
 from pqc_website import periods
 from pqc_website.competition import Competition, Snapshot, Standings
+from pqc_website.data_access.competition_store import CompetitionDataStore
+from pqc_website.data_access.database import Database
 from pqc_website.exchange_client import (
     ExchangeClient,
     ExchangeUnavailable,
     IdentityRejected,
 )
 from pqc_website.periods import Period
-from pqc_website.store import Store
 
 _log = logging.getLogger(__name__)
 
@@ -91,7 +92,7 @@ async def run_sampler(
         await asyncio.sleep(max(0.0, interval - (time.monotonic() - started)))
 
 
-def from_environment() -> tuple[Competition, httpx2.AsyncClient, str] | None:
+def from_environment() -> tuple[Database, Competition, httpx2.AsyncClient, str] | None:
     """Configure competition from WEBSITE_* variables; None when disabled."""
     state_dir = os.environ.get("WEBSITE_STATE_DIR")
     if not state_dir:
@@ -110,8 +111,10 @@ def from_environment() -> tuple[Competition, httpx2.AsyncClient, str] | None:
     if not token:
         raise ConfigurationError("The observer token file is empty")
     url = os.environ.get("WEBSITE_EXCHANGE_URL", "http://127.0.0.1:8000")
-    competition = Competition(Store.open(state_dir))
-    return competition, httpx2.AsyncClient(base_url=url, timeout=5.0), token
+    database = Database.open(state_dir)
+    competition = Competition(CompetitionDataStore(database))
+    http = httpx2.AsyncClient(base_url=url, timeout=5.0)
+    return database, competition, http, token
 
 
 def create_app(
@@ -126,11 +129,11 @@ def create_app(
     disabled (503) when WEBSITE_STATE_DIR is unset. Tests inject a competition
     and an exchange client; sample_interval=None runs no sampler.
     """
-    http = None
+    database = http = None
     if competition is None and exchange is None:
         configured = from_environment()
         if configured is not None:
-            competition, http, token = configured
+            database, competition, http, token = configured
             exchange = ExchangeClient(http, token)
 
     @asynccontextmanager
@@ -151,7 +154,8 @@ def create_app(
                     pass
             if http is not None:
                 await http.aclose()
-                competition.store.close()
+            if database is not None:
+                database.close()
 
     app = FastAPI(
         title="Prague Quant Club Website",

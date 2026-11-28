@@ -7,16 +7,26 @@ import pytest
 
 from pqc_website import periods
 from pqc_website.competition import NO_FILLS, NOT_FUNDED, Competition, rank
+from pqc_website.data_access.competition_store import CompetitionDataStore
+from pqc_website.data_access.database import Database, DatabaseError
 from pqc_website.exchange_client import AccountRow
 from pqc_website.marks import MarkWindow
 from pqc_website.periods import Period
-from pqc_website.store import Store
 
 D = Decimal
 TICK = timedelta(seconds=10)
 # Monday 9 November 2026, 00:00 in Prague (CET, UTC+1).
 WEEK = datetime(2026, 11, 8, 23, 0, tzinfo=UTC)
 CREATED = datetime(2026, 11, 1, tzinfo=UTC)
+
+
+def in_memory() -> Competition:
+    return Competition(CompetitionDataStore(Database.memory()))
+
+
+def opened(directory) -> tuple[Database, Competition]:
+    database = Database.open(directory)
+    return database, Competition(CompetitionDataStore(database))
 
 
 def row(account, cash, asset="0", fills=0, funded=True, created=CREATED):
@@ -120,7 +130,7 @@ TRADED = [
 
 
 def test_weekly_ranking_excludes_unlimited_and_idle_accounts():
-    competition = Competition(Store.memory())
+    competition = in_memory()
     run(competition, WEEK - timedelta(minutes=6), WEEK + TICK, FIELD)
     snapshot = run(competition, WEEK + 2 * TICK, WEEK + 3 * TICK, TRADED)
     weekly = snapshot.standings[Period.WEEKLY]
@@ -135,7 +145,7 @@ def test_weekly_ranking_excludes_unlimited_and_idle_accounts():
 
 
 def test_wednesday_joiner_is_baselined_at_creation():
-    competition = Competition(Store.memory())
+    competition = in_memory()
     run(competition, WEEK - timedelta(minutes=6), WEEK + TICK, FIELD)
     wednesday = WEEK + timedelta(days=2, hours=10)
     joiner = row("e", "500", created=wednesday)
@@ -154,8 +164,8 @@ def test_wednesday_joiner_is_baselined_at_creation():
 
 
 def test_boundary_freezes_standings_and_baselines_at_the_boundary(tmp_path):
-    Store.create(tmp_path)
-    competition = Competition(Store.open(tmp_path))
+    Database.create(tmp_path)
+    database, competition = opened(tmp_path)
     previous = WEEK - timedelta(days=7)
     # Observed through the previous week's start and into it.
     run(competition, previous - timedelta(minutes=6), previous + TICK, FIELD)
@@ -169,18 +179,18 @@ def test_boundary_freezes_standings_and_baselines_at_the_boundary(tmp_path):
     # The new week's baselines are those boundary values.
     new = competition._baselines[(Period.WEEKLY, WEEK)]
     assert (new["a"].value, new["a"].fill_count, new["a"].at) == (D(1100), 1, WEEK)
-    competition.store.close()
+    database.close()
 
     # Criterion 6: a restart keeps frozen standings and baselines.
-    restarted = Competition(Store.open(tmp_path))
+    database, restarted = opened(tmp_path)
     assert restarted.store.frozen(Period.WEEKLY, previous) == frozen
     snapshot = restarted.observe(WEEK + 5 * TICK, moved, D(100))
     assert snapshot.standings[Period.WEEKLY].rows == ((1, "a", D("0.1")),)
-    restarted.store.close()
+    database.close()
 
 
 def test_no_mark_means_no_valuation_and_series_points_every_ten_minutes():
-    competition = Competition(Store.memory())
+    competition = in_memory()
     snapshot = competition.observe(WEEK + TICK, FIELD, None)
     assert snapshot.mark is None
     assert snapshot.standings[Period.WEEKLY].rows == ()
@@ -196,7 +206,7 @@ def test_no_mark_means_no_valuation_and_series_points_every_ten_minutes():
 
 
 def test_failed_write_keeps_the_previous_state():
-    store = Store.memory()
+    store = CompetitionDataStore(Database.memory())
     competition = Competition(store)
     first = competition.observe(WEEK + TICK, TRADED, D(100))
 
@@ -212,18 +222,17 @@ def test_failed_write_keeps_the_previous_state():
 
 def test_store_lifecycle_and_online_backup(tmp_path, capsys):
     from pqc_website.admin import main as admin
-    from pqc_website.store import StoreError
 
     state = tmp_path / "state"
     state.mkdir()
-    with pytest.raises(StoreError, match="init-store"):
-        Store.open(state)
+    with pytest.raises(DatabaseError, match="init-store"):
+        Database.open(state)
     assert admin(["--state-dir", str(state), "init-store"]) == 0
     assert admin(["--state-dir", str(state), "init-store"]) == 1
     assert "already exists" in capsys.readouterr().err
-    competition = Competition(Store.open(state))
-    with pytest.raises(StoreError, match="Another website backend"):
-        Store.open(state)
+    database, competition = opened(state)
+    with pytest.raises(DatabaseError, match="Another website backend"):
+        Database.open(state)
     previous = WEEK - timedelta(days=7)
     run(competition, previous - TICK, previous, FIELD)
     run(competition, WEEK - TICK, WEEK, TRADED)
@@ -232,10 +241,10 @@ def test_store_lifecycle_and_online_backup(tmp_path, capsys):
     backup.mkdir()
     destination = backup / "website.sqlite3"
     assert admin(["--state-dir", str(state), "backup-store", str(destination)]) == 0
-    competition.store.close()
-    restored = Competition(Store.open(backup))
+    database.close()
+    database, restored = opened(backup)
     assert restored.store.frozen(Period.WEEKLY, previous).rows == (
         (1, "a", D("0.1")),
         (2, "b", D("-0.05")),
     )
-    restored.store.close()
+    database.close()

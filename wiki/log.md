@@ -1,5 +1,9 @@
 # Wiki Update Log
 
+## 2026-11-28
+
+* **Website store split and bot registry**: The website backend's SQLite file now also holds the bot registry (schema version 2). `Database` owns the file, lock, transactions, versions and backup; `CompetitionDataStore` and `BotRegistryStore` hold only their queries. Each bot records the user's `desired` state apart from the runner's reported `status`; an account may want at most one bot running, because a bot treats every order on its account as its own. Older stores are upgraded with `python -m pqc_website.admin migrate-store` while the backend is stopped. No registry routes or Redis commands yet.
+
 ## 2026-11-15
 
 * **Website performance**: Live market and account loads are now bounded by what the screen shows, not by exchange history. The chart shows the last 60 one-minute candles, updated per live trade. Strip statistics cover the same window ("1H" instead of "SESSION"). Trading needs only the instrument, book snapshot and account; price history has its own loading and unavailable states. The account keeps every resting order plus the 50 most recent closed orders and 50 most recent fills, becomes ready after `/account/snapshot` (30 s timeout), and loads fill history in the background. The session publishes at most one view per animation frame, and components subscribe to the slices they display. The chart now loads from the exchange's `GET /candles` (one-minute buckets kept in memory, rebuilt at startup) in one request started with the page, instead of trade pages. Exchange-side statistics and a bounded account snapshot remain proposed, not implemented.
