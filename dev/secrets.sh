@@ -29,12 +29,18 @@ keep .secrets/redis-backend-password
 keep .secrets/redis-engine-password
 keep .secrets/redis-operators-password
 keep .secrets/redis-data-password
+keep .secrets/redis-launcher-password
 
 # Exchange tokens: two participants and the website backend's observer.
 for name in alice bob observer; do
     keep ".secrets/exchange/$name.token"
 done
 keep .secrets/exchange-btc/mm-1.token
+# The operator fleet (bot-runner/fleet/operators.toml): one account per bot.
+fleet=$(for i in 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15; do printf 'mm-%s tk-%s ' "$i" "$i"; done)
+for account in $fleet; do
+    keep ".secrets/exchange-btc/$account.token"
+done
 alice=$(cat .secrets/exchange/alice.token)
 bob=$(cat .secrets/exchange/bob.token)
 observer=$(cat .secrets/exchange/observer.token)
@@ -62,34 +68,41 @@ JSON
 fi
 chmod 644 .secrets/exchange/auth.json .secrets/exchange/trading.json
 
-# The BTC-SIM exchange: the same participants (same tokens) and an operator
-# market maker, mm-1, with unlimited funding.
+# The BTC-SIM exchange: the same participants (same tokens), the operator
+# market maker mm-1 and the fleet, all operator accounts with unlimited
+# funding. Rewritten each run: a store accepts new accounts, and the
+# instrument and existing funding policies never change here.
+operators="" funding=""
+for account in mm-1 $fleet; do
+    token=$(cat ".secrets/exchange-btc/$account.token")
+    operators="$operators,
+  {\"token_sha256\": \"$(sha256 "$token")\", \"account_id\": \"$account\", \"permissions\": [\"read\", \"trade\"]}"
+    funding="$funding,
+              \"$account\": {\"cash\": \"0\", \"asset\": \"0\", \"funding\": \"unlimited\"}"
+done
 cat > .secrets/exchange-btc/auth.json <<JSON
 {"version": 1, "credentials": [
   {"token_sha256": "$(sha256 "$alice")", "account_id": "alice", "permissions": ["read", "trade"]},
   {"token_sha256": "$(sha256 "$bob")", "account_id": "bob", "permissions": ["read", "trade"]},
-  {"token_sha256": "$(sha256 "$observer")", "account_id": "website", "permissions": ["observe_accounts"]},
-  {"token_sha256": "$(sha256 "$operator")", "account_id": "mm-1", "permissions": ["read", "trade"]}
+  {"token_sha256": "$(sha256 "$observer")", "account_id": "website", "permissions": ["observe_accounts"]}$operators
 ]}
 JSON
-if [ ! -s .secrets/exchange-btc/trading.json ]; then
-    cat > .secrets/exchange-btc/trading.json <<JSON
+cat > .secrets/exchange-btc/trading.json <<JSON
 {"version": 1,
  "instrument": {"instrument_id": "BTC-SIM", "base_asset": "BTC", "quote_asset": "USD",
                 "price_increment": "0.1", "quantity_increment": "0.001"},
  "accounts": {"alice": {"cash": "100000", "asset": "1"},
-              "bob": {"cash": "100000", "asset": "1"},
-              "mm-1": {"cash": "0", "asset": "0", "funding": "unlimited"}}}
+              "bob": {"cash": "100000", "asset": "1"}$funding}}
 JSON
-    echo "created .secrets/exchange-btc/trading.json"
-fi
 chmod 644 .secrets/exchange-btc/auth.json .secrets/exchange-btc/trading.json
 
 # Development stand-in for bot session grants: the engine trades a bot with
 # its owner's token, read from bot-tokens/<account_id>.
 cp .secrets/exchange/alice.token .secrets/bot-tokens/alice
 cp .secrets/exchange/bob.token .secrets/bot-tokens/bob
-cp .secrets/exchange-btc/mm-1.token .secrets/bot-tokens/mm-1
+for account in mm-1 $fleet; do
+    cp ".secrets/exchange-btc/$account.token" ".secrets/bot-tokens/$account"
+done
 chmod 644 .secrets/bot-tokens/*
 
 echo "Sign in on http://127.0.0.1:8080 with the token in .secrets/exchange/alice.token"

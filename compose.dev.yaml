@@ -10,7 +10,10 @@
 #   dc run --rm --no-deps website-backend python -m pqc_website.admin init-store
 #   dc run --rm --no-deps api-btc python -m virtual_exchange.admin init-store
 #   dc up
-#   sh dev/operator-bot.sh start mm-1 bot-runner/examples/follow_maker.py
+#
+# `dc up` also starts the operator fleet in bot-runner/fleet/operators.toml
+# (15 market makers, 15 takers); `sh dev/operator-bot.sh start mm-1
+# bot-runner/examples/follow_maker.py` starts one more bot by hand.
 #
 # Then open http://127.0.0.1:8080 and connect with .secrets/exchange/alice.token.
 # `dc down -v` removes the stores; run both init-store commands again after it.
@@ -78,6 +81,26 @@ services:
       redis:
         condition: service_healthy
     restart: unless-stopped
+
+  # One-shot: starts the operator fleet on every `up`, then exits. Identical
+  # starts are ignored by the engine; bots removed from the file are stopped.
+  bot-launcher:
+    build: ./bot-runner
+    profiles: [bots]
+    command: ["bot-runner", "launch", "/fleet/operators.toml"]
+    environment:
+      REDIS_URL: redis://launcher@redis:6379/0
+      REDIS_PASSWORD_FILE: /run/secrets/redis-launcher-password
+    volumes:
+      - ./bot-runner/fleet:/fleet:ro
+    secrets: [redis-launcher-password]
+    networks: [bus]
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      disable: true
+    restart: "no"
 
 secrets:
   exchange-observer-token:

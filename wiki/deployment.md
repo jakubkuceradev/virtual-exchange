@@ -68,7 +68,8 @@ default stack and the CI container check are unchanged:
   has no published ports and which the exchange does not join.
   `redis/start.sh` builds the ACL users `backend`, `engine-default`,
   `engine-operators` (its own commands, plus reading `hyperliquid_*`), `data`
-  (appending to `hyperliquid_*` only) and `health` from SHA-256 digests of the
+  (appending to `hyperliquid_*` only), `launcher` (reading and appending
+  `bot-runner:operators:commands` only) and `health` from SHA-256 digests of the
   password files, refuses an empty one,
   and disables the default user; `redis/redis.conf` keeps an append-only file
   in the `redis-data` volume.
@@ -86,8 +87,11 @@ default stack and the CI container check are unchanged:
   stores once, then `up`) are at the top of `compose.dev.yaml`.
 - The dev stack also runs a second exchange, `api-btc` (instrument `BTC-SIM`,
   BTC/USD, port 8002, the same participant tokens plus the operator account
-  `mm-1` with unlimited funding), and the `bot-runner-operators` engine
-  (`ENGINE_ID=operators`) whose bots follow Hyperliquid. Until operator bots
+  `mm-1` and the fleet accounts `mm-01`..`mm-15`, `tk-01`..`tk-15`, all with
+  unlimited funding), the `bot-runner-operators` engine
+  (`ENGINE_ID=operators`) whose bots follow Hyperliquid, and `bot-launcher`, a
+  one-shot `bot-runner launch` of `bot-runner/fleet/operators.toml` (mounted
+  read-only) on every `up`. Until operator bots
   are managed in the website registry, `dev/operator-bot.sh start mm-1
   bot-runner/examples/follow_maker.py` starts one through the backend's Redis
   user, as the backend would.

@@ -2,6 +2,8 @@
 
 ## 2026-11-28
 
+* **Operator fleet in the dev stack**: `compose.dev.yaml` runs `bot-launcher` on every `up` as the new ACL user `launcher`; `dev/secrets.sh` creates the 30 fleet accounts on BTC-SIM. Verified with local processes against live Hyperliquid: all 30 bots started, followed Hyperliquid and kept a 27-level book within 0.1 of its price; in ~4 quiet minutes (BTC moved ~4 bps) there were 4 trades, mostly between makers, so the takers' entry thresholds (2-10 bps) may be too high for a quiet market.
+
 * **Operator fleet**: Added `bot-runner launch FLEET`, a one-shot launcher for the bots in a fleet file (run IDs `fleet:<name>`, parameters appended to the strategy as `PARAMS`, removed bots stopped), and `bot-runner/fleet/operators.toml`: 15 market makers and 15 directional takers on BTC-SIM following Hyperliquid, each on its own unlimited-funding account.
 
 * **BTC-SIM with Hyperliquid-following operator bots (dev stack)**: Merged `feat/fair-price` into `integrate/bot-runner`. Compose runs the `data` service (`bots` profile, ACL user `data`), and `compose.dev.yaml` adds the `BTC-SIM` exchange (`api-btc`) and the `operators` engine (ACL user `engine-operators`) following `hyperliquid_ob_snapshot_fast`/`hyperliquid_trades`; `dev/secrets.sh` creates its configuration and `dev/operator-bot.sh` starts an operator bot. Verified with local processes against live Hyperliquid: the example maker on `mm-1` quoted ±5 around Hyperliquid's mid and followed it, switched to the exchange's own book 5 s after the data service stopped and back once it returned, and cancelled its quotes on stop; the ACL refused the data user writing a command stream. The images were not run (no Docker daemon).

@@ -38,6 +38,7 @@ services:
       - redis-engine-password
       - redis-operators-password
       - redis-data-password
+      - redis-launcher-password
     networks: [bus]  # internal only; no published port
     healthcheck:
       test: ["CMD", "redis-cli", "--user", "health", "--pass", "none", "--no-auth-warning", "ping"]
@@ -94,6 +95,8 @@ secrets:
     file: ./.secrets/redis-operators-password
   redis-data-password:
     file: ./.secrets/redis-data-password
+  redis-launcher-password:
+    file: ./.secrets/redis-launcher-password
 
 volumes:
   exchange-state:
