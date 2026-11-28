@@ -27,6 +27,7 @@ from redis.asyncio import Redis
 from bot_runner.engine.command_source import RedisCommands
 from bot_runner.engine.config import EngineConfig
 from bot_runner.engine.engine import Engine
+from bot_runner.engine.market_source import RedisMarketData
 from bot_runner.engine.status import RedisStatus
 from bot_runner.host.base import HostError
 from bot_runner.host.inprocess import InProcessHost
@@ -79,10 +80,16 @@ def run_session(args: argparse.Namespace) -> None:
 def run_engine(args: argparse.Namespace) -> None:
     config = EngineConfig.from_env()
     redis = Redis.from_url(config.redis_url, password=config.redis_password())
+    market_data = None
+    if config.market_book_key and config.market_trades_key:
+        market_data = RedisMarketData(
+            redis, config.market_book_key, config.market_trades_key
+        )
     Engine(
         config,
         RedisCommands(redis, config.stream_key),
         status=RedisStatus(redis, config.status_key),
+        market_data=market_data,
     ).run()
 
 

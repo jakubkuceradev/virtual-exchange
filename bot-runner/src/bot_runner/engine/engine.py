@@ -31,6 +31,7 @@ import httpx2
 from bot_runner.engine.command_source import CommandSource
 from bot_runner.engine.commands import Command, StartBot, StopBot
 from bot_runner.engine.config import EngineConfig
+from bot_runner.engine.market_source import RedisMarketData
 from bot_runner.engine.status import BotState, BotStatus, StatusSink
 from bot_runner.host.base import HostError, StrategyHost
 from bot_runner.host.loader import StrategyError
@@ -40,6 +41,7 @@ from bot_runner.session.credentials import (
     CredentialProvider,
     TokenDirectory,
 )
+from bot_runner.session.external_market import ExternalMarket
 from bot_runner.session.session import FatalError, Session, install_stop_signals
 from bot_runner.transport.exchange_comm import ExchangeRejected
 from bot_runner.transport.stream import StreamRejected
@@ -79,6 +81,7 @@ class Engine:
         credentials: Credentials | None = None,
         status: StatusSink | None = None,
         transport: httpx2.AsyncBaseTransport | None = None,
+        market_data: RedisMarketData | None = None,
     ) -> None:
         self.config = config
         self.logger = logging.getLogger("bot_runner.engine")
@@ -91,6 +94,9 @@ class Engine:
         self._reports: asyncio.Queue[BotStatus] = asyncio.Queue()
         self._transport = transport
         self._stop = asyncio.Event()
+        #: Another venue's market, shared by every session of this engine.
+        self._market_data = market_data
+        self.market = ExternalMarket(config.market_source) if market_data else None
         #: Sessions told to stop whose tasks have not ended yet.
         self._stopping: dict[asyncio.Task, str] = {}
 
@@ -111,6 +117,12 @@ class Engine:
     async def run_async(self) -> None:
         publisher = asyncio.create_task(self._publish_reports())
         heartbeat = asyncio.create_task(self._heartbeat())
+        background = [publisher, heartbeat]
+        if self._market_data and self.market:
+            follow = functools.partial(self._market_data.follow, self.market)
+            background.append(
+                asyncio.create_task(self._retrying("follow market data", follow))
+            )
         try:
             executor = asyncio.create_task(self._serve())
             stopped = asyncio.create_task(self._stop.wait())
@@ -128,9 +140,9 @@ class Engine:
                 self.logger.warning(
                     "%d status reports not delivered", self._reports.qsize()
                 )
-            publisher.cancel()
-            heartbeat.cancel()
-            await asyncio.gather(publisher, heartbeat, return_exceptions=True)
+            for task in background:
+                task.cancel()
+            await asyncio.gather(*background, return_exceptions=True)
 
     async def _heartbeat(self) -> None:
         """Touch the heartbeat file while the event loop is responsive."""
@@ -252,7 +264,9 @@ class Engine:
         self, command: StartBot, host: StrategyHost, credentials: CredentialProvider
     ) -> Session:
         config = self.config.session(command.bot_run_id, command.instrument_id)
-        return Session(host, config, credentials, transport=self._transport)
+        return Session(
+            host, config, credentials, transport=self._transport, market=self.market
+        )
 
     async def _run_session(
         self, run_id: str, session: Session, host: SubprocessHost

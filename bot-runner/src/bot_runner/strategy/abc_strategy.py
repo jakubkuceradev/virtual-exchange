@@ -29,12 +29,13 @@ class BaseStrategy(ABC):
 
     @abstractmethod
     def on_ob_change(self, book: Book, ctx: Context) -> Actions:
-        """The book changed. Coalesced: once per batch of book updates, and
-        after every (re)synchronisation."""
+        """The book changed. Coalesced: once per batch of book updates, after
+        every (re)synchronisation, and when ``ctx.market_source`` switches."""
 
     @abstractmethod
     def on_trade(self, trade: Trade, ctx: Context) -> Actions:
-        """A public trade on the instrument, including the strategy's own."""
+        """A public trade from ``ctx.market_source``; on the exchange this
+        includes the strategy's own."""
 
     @abstractmethod
     def on_order(self, order: Order, ctx: Context) -> Actions:
