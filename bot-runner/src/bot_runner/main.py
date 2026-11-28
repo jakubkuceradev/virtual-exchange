@@ -10,7 +10,10 @@ process, as the website backend commands through Redis. Settings: EXCHANGE_URL, 
 per account ID until bot session grants exist), optional ENGINE_ID and
 CALLBACK_TIMEOUT.
 
-Both read LOG_LEVEL.
+``bot-runner launch FLEET`` starts the bots listed in a fleet file once and
+exits (see ``bot_runner.launcher``). Settings: REDIS_URL, REDIS_PASSWORD_FILE.
+
+All read LOG_LEVEL.
 """
 
 import argparse
@@ -33,6 +36,7 @@ from bot_runner.host.base import HostError
 from bot_runner.host.inprocess import InProcessHost
 from bot_runner.host.loader import StrategyError
 from bot_runner.host.subprocess_host import SubprocessHost
+from bot_runner.launcher import launch, load_fleet, redis_from_env
 from bot_runner.session.config import SessionConfig
 from bot_runner.session.credentials import CredentialError, StaticToken
 from bot_runner.session.session import FatalError, Session, install_stop_signals
@@ -77,6 +81,19 @@ def run_session(args: argparse.Namespace) -> None:
     asyncio.run(run())
 
 
+def run_launcher(args: argparse.Namespace) -> None:
+    fleet = load_fleet(Path(args.fleet))
+
+    async def run() -> None:
+        redis = redis_from_env()
+        try:
+            await launch(redis, fleet)
+        finally:
+            await redis.aclose()
+
+    asyncio.run(run())
+
+
 def run_engine(args: argparse.Namespace) -> None:
     config = EngineConfig.from_env()
     redis = Redis.from_url(config.redis_url, password=config.redis_password())
@@ -116,6 +133,11 @@ def main(argv: list[str] | None = None) -> None:
     single.set_defaults(handler=run_session)
     engine = commands.add_parser("engine", help="run bots as the backend commands")
     engine.set_defaults(handler=run_engine)
+    launcher = commands.add_parser(
+        "launch", help="start the bots of a fleet file once, then exit"
+    )
+    launcher.add_argument("fleet", help="fleet file (TOML), e.g. fleet/operators.toml")
+    launcher.set_defaults(handler=run_launcher)
     args = parser.parse_args(argv)
 
     level = logging.getLevelName(args.log_level.upper())

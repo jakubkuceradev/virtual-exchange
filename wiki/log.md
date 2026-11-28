@@ -2,6 +2,8 @@
 
 ## 2026-11-28
 
+* **Operator fleet**: Added `bot-runner launch FLEET`, a one-shot launcher for the bots in a fleet file (run IDs `fleet:<name>`, parameters appended to the strategy as `PARAMS`, removed bots stopped), and `bot-runner/fleet/operators.toml`: 15 market makers and 15 directional takers on BTC-SIM following Hyperliquid, each on its own unlimited-funding account.
+
 * **Bots following Hyperliquid**: Operator engines can follow an external market: with `MARKET_BOOK_STREAM`/`MARKET_TRADES_STREAM` set, strategies see Hyperliquid's book and trades (`ctx.market_source` = `hyperliquid`) while the newest book is under 5 s old, and the exchange's own otherwise; orders, fills and balances stay on the exchange. The data service now uses TCP Redis with an ACL user, reconnects with backoff, trims its streams, and has an image and entry point. A fair-price-only stream was considered and replaced by this.
 
 * **Redis transport**: Decided Redis runs on an internal Docker network over TCP (not a shared Unix socket), with per-role ACL users (backend writes commands and reads status; each engine reads its own commands and writes status), passwords as files and an append-only file. Added the bot-runner image (UID 10001, heartbeat-file health check).

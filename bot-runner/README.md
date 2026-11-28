@@ -136,6 +136,27 @@ while the heartbeat file is fresh.
 SIGINT/SIGTERM stop every session, each cancelling its open orders.
 Behaviour and guarantees: [wiki/bot-runner.md](../wiki/bot-runner.md).
 
+## Operator fleet
+
+`bot-runner launch fleet/operators.toml` starts the operator bots listed in a
+fleet file once and exits; the dev stack runs it on every start. Each entry
+names a bot (run ID `fleet:<name>`), its account, a strategy file and its
+parameters, which the launcher appends to the strategy's source as
+`PARAMS = {...}`. The engine ignores an identical repeated start, so
+relaunching changes only edited bots; fleet bots removed from the file are
+stopped. Settings: `REDIS_URL` (an ACL user allowed to read and write the
+engine's command stream) and `REDIS_PASSWORD_FILE`.
+
+`fleet/operators.toml` runs 15 market makers (`fleet/strategies/market_maker.py`:
+levels around the followed mid or microprice, inventory skew, position cap,
+requote on a move or age) and 15 directional takers (`fleet/strategies/taker.py`:
+momentum or mean reversion on fast/slow averages of the followed mid,
+immediate-or-cancel orders through the followed best price, position cap,
+cooldown), each on its own unlimited-funding account (`mm-01`..`mm-15`,
+`tk-01`..`tk-15`) on the BTC-SIM exchange. Both trade only while following
+Hyperliquid; on the exchange's own book the makers leave their quotes and the
+takers pause.
+
 ## Checks
 
 ```sh
