@@ -20,6 +20,9 @@ class Context:
     pending: tuple[Place, ...]  # accepted, not yet seen on the orders stream
     balances: Balances  # totals, reserved amounts included
     now: datetime
+    #: Where ``book`` and ``on_trade`` come from: ``exchange``, or an external
+    #: venue such as ``hyperliquid`` on engines configured with one.
+    market_source: str = "exchange"
 
     def orders_on(self, side: Side) -> list[Order]:
         """Open orders on one side, best price first."""

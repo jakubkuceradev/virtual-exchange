@@ -22,12 +22,12 @@ Project scope, development priorities, and requirements maintained here; the REA
 - [Development priorities](development-priorities.md) — Vertical slices, the first trading flow, and deferred milestones.
 - [Exchange and bots](exchange-and-bots.md) — Coinbase technical reference, fictional assets, API expectations, and bot rules.
 - [Exchange tradeoffs](exchange-tradeoffs.md) — Original realism/complexity recommendations; accepted rules live in the matching, trading, and persistence pages.
-- [Bot runner](bot-runner.md) — Strategy/transport/host/session/engine layers, strategy contract, session resync and retry-safe orders, engine run by Redis commands.
+- [Bot runner](bot-runner.md) — Strategy/transport/host/session/engine layers, strategy contract, session resync and retry-safe orders, engine run by Redis commands, operator engines following an external market.
 - [Coinbase reference comparison](coinbase-reference.md) — Adopted behavioral alignment, authentication exception, and evidence limits.
 - [Architecture principles](architecture-principles.md) — Agreed public boundaries and principles for independent change.
 - [Competition](competition.md) — Return metric, time-weighted mark, Prague calendar periods, baselines, eligibility and frozen standings.
 - [Participant website](website.md) — Dashboard/trading requirements, HTML designs, and implementation status.
-- [Hyperliquid market data](hyperliquid-market-data.md) — Observed `l2`/`l2Book` channel facts and the checked diff-based order book stream.
+- [Hyperliquid market data](hyperliquid-market-data.md) — Observed `l2`/`l2Book` channel facts, the checked diff-based order book stream, and the data service that feeds operator bots.
 - [Live website integration](website-exchange-integration.md) — Browser authentication, live trading scope, recovery, and acceptance.
 
 ## System

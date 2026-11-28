@@ -1,2 +1,1 @@
-def main() -> None:
-    print("Hello from data!")
+"""Hyperliquid market data into Redis streams, for bots that follow it."""

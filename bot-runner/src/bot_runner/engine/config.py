@@ -23,6 +23,13 @@ class EngineConfig:
     engine_id: str = "default"
     #: One status stream shared by all engines; entries carry the engine ID.
     status_key: str = "bot-runner:status"
+    #: Redis streams of another venue's book and trades; when set, this
+    #: engine's strategies see that market while it is fresh, and the
+    #: exchange's own otherwise. None for engines that see only the exchange.
+    market_book_key: str | None = None
+    market_trades_key: str | None = None
+    #: Names that venue to strategies (``ctx.market_source``).
+    market_source: str = "hyperliquid"
     #: Where per-account tokens live until bot session grants exist.
     tokens_dir: Path = Path("tokens")
     #: Seconds a strategy worker gets to answer one callback, and to load.
@@ -62,7 +69,8 @@ class EngineConfig:
     @classmethod
     def from_env(cls) -> EngineConfig:
         """EXCHANGE_URL, REDIS_URL, BOT_TOKENS_DIR; optional REDIS_PASSWORD_FILE,
-        ENGINE_ID, ENGINE_HEARTBEAT_FILE and CALLBACK_TIMEOUT (seconds)."""
+        ENGINE_ID, ENGINE_HEARTBEAT_FILE, CALLBACK_TIMEOUT (seconds), and
+        MARKET_BOOK_STREAM with MARKET_TRADES_STREAM and MARKET_SOURCE."""
         redis_url = os.environ.get("REDIS_URL")
         if not redis_url:
             raise ValueError("REDIS_URL is not set")
@@ -74,6 +82,14 @@ class EngineConfig:
             optional["redis_password_file"] = Path(password_file)
         if heartbeat := os.environ.get("ENGINE_HEARTBEAT_FILE"):
             optional["heartbeat_file"] = Path(heartbeat)
+        if book_key := os.environ.get("MARKET_BOOK_STREAM"):
+            trades_key = os.environ.get("MARKET_TRADES_STREAM")
+            if not trades_key:
+                raise ValueError("MARKET_BOOK_STREAM needs MARKET_TRADES_STREAM")
+            optional["market_book_key"] = book_key
+            optional["market_trades_key"] = trades_key
+            if source := os.environ.get("MARKET_SOURCE"):
+                optional["market_source"] = source
         if engine_id := os.environ.get("ENGINE_ID"):
             optional["engine_id"] = engine_id
         if timeout := os.environ.get("CALLBACK_TIMEOUT"):

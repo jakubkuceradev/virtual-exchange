@@ -43,6 +43,7 @@ from bot_runner.host.events import (
 )
 from bot_runner.session.config import SessionConfig
 from bot_runner.session.credentials import CredentialProvider
+from bot_runner.session.external_market import ExternalMarket
 from bot_runner.session.order_book import OrderBook
 from bot_runner.strategy.actions import Action, Cancel, CancelAll, Place
 from bot_runner.strategy.book import Book
@@ -65,6 +66,8 @@ from bot_runner.transport.stream import (
 
 CHANNELS = ("book", "trades", "orders", "fills")
 LIVENESS_TIMEOUT = 30.0  # the exchange sends a heartbeat every 10 s
+#: Seconds between checks of the external market, when there is one.
+MARKET_CHECK_INTERVAL = 0.1
 SUBMIT_ATTEMPTS = 3
 EXIT_TIMEOUT = 10.0
 
@@ -91,6 +94,7 @@ class Session:
         credentials: CredentialProvider,
         *,
         transport: httpx2.AsyncBaseTransport | None = None,
+        market: ExternalMarket | None = None,
     ) -> None:
         self.host = host
         self.config = config
@@ -112,6 +116,11 @@ class Session:
         self._stream: Stream | None = None
         # Created here so a stop() before run_async() starts is not lost.
         self._stop = asyncio.Event()
+        #: Public market data from another venue, used while it is fresh.
+        self._market = market
+        self._external = False  # strategies currently see ``_market``
+        self._delivered_book = 0  # the market's book_version last delivered
+        self._delivered_trades = 0  # the market's trade_count last delivered
         #: Set once the first synchronisation finished and ``on_start`` ran:
         #: the bot is up. Stays set across later reconnects.
         self.started = asyncio.Event()
@@ -124,16 +133,22 @@ class Session:
 
     def context(self) -> Context:
         """A read-only snapshot of the state strategies may see."""
-        if self._book_view is None or self._book_view[0] != self.book.version:
-            self._book_view = (self.book.version, self.book.snapshot())
+        market = self._market if self._external else None
+        if market is not None and market.book is not None:
+            book, source = market.book, market.source
+        else:
+            if self._book_view is None or self._book_view[0] != self.book.version:
+                self._book_view = (self.book.version, self.book.snapshot())
+            book, source = self._book_view[1], "exchange"
         return Context(
             account_id=self.account_id,
             instrument=self.instrument,
-            book=self._book_view[1],
+            book=book,
             open_orders=MappingProxyType(dict(self.open_orders)),
             pending=tuple(self.unconfirmed.values()),
             balances=self.balances,
             now=datetime.now(UTC),
+            market_source=source,
         )
 
     # ---- Running ---------------------------------------------------------
@@ -270,12 +285,15 @@ class Session:
             self.balances.cash,
             self.balances.position,
         )
+        self._choose_market()
         if not self._started:
             self._started = True
             await self._dispatch(Started())
         for order in changed:
             await self._dispatch(OrderChanged(order))
         await self._dispatch(BookChanged())
+        if self._external:
+            self._delivered_book = self._market.book_version
         self.started.set()
         return True
 
@@ -305,6 +323,8 @@ class Session:
             timeout = LIVENESS_TIMEOUT - (loop.time() - last_message)
             if next_timer is not None:
                 timeout = min(timeout, next_timer - loop.time())
+            if self._market is not None:
+                timeout = min(timeout, MARKET_CHECK_INTERVAL)
             if timeout > 0:
                 try:
                     batch = [await stream.get(timeout), *stream.drain()]
@@ -317,16 +337,49 @@ class Session:
             elif loop.time() - last_message >= LIVENESS_TIMEOUT:
                 raise StreamLost(f"no message for {LIVENESS_TIMEOUT:.0f} s")
 
-            book_changed = False
+            exchange_book_changed = False
             for message in batch:
                 if message is None:
                     return
-                book_changed |= await self._handle(message)
-            if book_changed:
+                exchange_book_changed |= await self._handle(message)
+            book_changed = await self._follow_market()
+            if book_changed or (exchange_book_changed and not self._external):
                 await self._dispatch(BookChanged())
             if next_timer is not None and loop.time() >= next_timer:
                 next_timer = loop.time() + interval
                 await self._dispatch(TimerFired())
+
+    def _choose_market(self) -> bool:
+        """Use the external market while it is fresh; True if that changed."""
+        external = self._market is not None and self._market.fresh()
+        if external == self._external:
+            return False
+        self._external = external
+        if external:
+            # Trades from before the switch are history, not news.
+            self._delivered_trades = self._market.trade_count
+        self.logger.info(
+            "market data from %s", self._market.source if external else "the exchange"
+        )
+        return True
+
+    async def _follow_market(self) -> bool:
+        """Switch market source if needed and deliver new external trades.
+
+        Returns True when the book strategies see changed: a new external
+        book, or a switch in either direction.
+        """
+        switched = self._choose_market()
+        if not self._external:
+            return switched
+        market = self._market
+        for count, trade in market.trades_after(self._delivered_trades):
+            self._delivered_trades = count
+            await self._dispatch(TradeHappened(trade))
+        if market.book_version != self._delivered_book:
+            self._delivered_book = market.book_version
+            return True
+        return switched
 
     async def _handle(self, message: Message) -> bool:
         """Apply one message and dispatch its events; True if the book changed."""
@@ -343,8 +396,9 @@ class Session:
             self.book.apply(message.payload)
             return True
         if message.channel == "trades":
-            for raw in message.payload:
-                await self._dispatch(TradeHappened(Trade.from_wire(raw)))
+            if not self._external:
+                for raw in message.payload:
+                    await self._dispatch(TradeHappened(Trade.from_wire(raw)))
         elif message.commit_id <= self._synced_commit:
             pass  # already part of the account snapshot
         elif message.channel == "orders":

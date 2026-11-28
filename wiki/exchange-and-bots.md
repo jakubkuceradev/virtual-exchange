@@ -65,8 +65,11 @@ while settlement records the net position. See
 undecided.
 Special authentication does not yet imply any defined additional permissions.
 
-Whether bots use internal reference prices is unresolved. Such a reference
-would be a bot strategy input, distinct from an executed market price.
+Decided 2026-11-28: operator bots may follow an external market. An operator
+engine shows its strategies Hyperliquid's book and trades instead of this
+exchange's while that feed is fresh, falling back to the exchange's own; they
+still trade only here. This is a strategy input, distinct from an executed
+market price. See [external market data](/bot-runner.md).
 
 ## Interfaces still to define
 

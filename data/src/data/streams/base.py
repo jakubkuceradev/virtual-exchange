@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import time
+from pathlib import Path
 from typing import Any, ClassVar
 
 import msgspec
@@ -8,10 +9,15 @@ from redis.asyncio import Redis
 
 from data.config import (
     COIN,
+    HEARTBEAT_FILE,
     LOG_STATS_EVERY,
-    R_SOCKET,
+    MAX_RECONNECT_DELAY,
+    RECONNECT_DELAY,
+    REDIS_URL,
+    STREAM_MAXLEN,
     SubscribeType,
     WebSocketSubConfig,
+    redis_client,
 )
 from data.ws import HyperliquidClient
 
@@ -63,7 +69,8 @@ class BaseStream:
         # one encoder/decoder per stream, reused for every message
         self.decoder = msgspec.json.Decoder()
         self.encoder = msgspec.msgpack.Encoder()
-        self.redis = Redis(unix_socket_path=R_SOCKET)
+        self.redis: Redis = redis_client()
+        self.received = 0  # messages on the current connection
 
     def process(self, data: Any) -> list[dict]:
         """Turn the ``data`` of one channel message into records to sink.
@@ -87,22 +94,49 @@ class BaseStream:
             await self.redis.xadd(
                 name=self.STREAM_KEY,
                 fields={self.DATA_FIELD: self.encoder.encode(record)},
+                maxlen=STREAM_MAXLEN,
+                approximate=True,
             )
+        if HEARTBEAT_FILE and records:
+            Path(HEARTBEAT_FILE).touch()
 
     async def run(self) -> None:
-        """Consume the subscription until it ends; not meant to be overridden."""
+        """Consume the subscription forever, reconnecting with backoff.
+
+        A new connection starts with fresh snapshots, so per-connection state
+        (such as a rebuilt book) starts over. Not meant to be overridden.
+        """
         self.logger.info(
             "starting: coin=%s subscription=%s stream=%s redis=%s",
             self.coin,
             self.SUBSCRIBE_TYPE,
             self.STREAM_KEY,
-            R_SOCKET,
+            REDIS_URL,
         )
+        delay = RECONNECT_DELAY
+        while True:
+            self.received = 0
+            try:
+                await self._consume()
+            except asyncio.CancelledError:
+                self.logger.info("cancelled")
+                raise
+            except Exception:
+                self.logger.exception("stream failed")
+            if self.received:
+                delay = RECONNECT_DELAY  # the connection worked for a while
+            self.logger.warning("reconnecting in %.0f s", delay)
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, MAX_RECONNECT_DELAY)
+
+    async def _consume(self) -> None:
+        """Run one connection until it ends, counting messages in ``received``."""
         messages = records_seen = 0
         window_start = time.monotonic()
         try:
             async with HyperliquidClient(*self.ws_configs) as ws:
                 async for msg in ws:
+                    self.received += 1
                     messages += 1
                     records = self._records(msg)
                     if records:
@@ -121,13 +155,8 @@ class BaseStream:
                         )
                         messages = records_seen = 0
                         window_start = time.monotonic()
-        except asyncio.CancelledError:
-            self.logger.info("cancelled")
-            raise
-        except Exception:
-            self.logger.exception("crashed")
-            raise
-        self.logger.info("stopped: websocket stream ended")
+        finally:
+            self.logger.info("connection ended after %d messages", self.received)
 
     def _records(self, msg: str | bytes) -> list[dict]:
         """Decode one WS message and pass channel data to ``process()``.

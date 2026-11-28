@@ -81,7 +81,33 @@ A strategy subclasses `BaseStrategy`, implements `on_ob_change(book, ctx)`,
 `on_fill`, `on_timer`, `on_reject`), and returns `Place`, `Cancel`,
 `CancelAll`, a list of them, or `None`. `Context` is a frozen snapshot:
 instrument, book, open orders, pending (accepted, unconfirmed) orders, balances,
-account ID and time. Callbacks are synchronous.
+account ID, time and `market_source`. Callbacks are synchronous.
+
+# External market data
+
+Decided 2026-11-28: operator bots may follow another venue's market while
+trading on this exchange. An engine configured with `MARKET_BOOK_STREAM` and
+`MARKET_TRADES_STREAM` reads that venue's book and trades from Redis (the
+[Hyperliquid data service](/hyperliquid-market-data.md)) into one shared
+`ExternalMarket`. Its sessions then show strategies that market instead of the
+exchange's: `ctx.book`, `on_ob_change` and `on_trade` come from it, and
+`ctx.market_source` names it (`hyperliquid`). Orders, fills and balances always
+come from the exchange.
+
+- **Fallback:** while the newest external book is older than 5 s (it normally
+  updates every ~0.5 s), sessions use the exchange's own book and trades, and
+  return to the external market once fresh data arrives. Every switch
+  delivers `on_ob_change` with the new source's book. The exchange's book is
+  kept current throughout, so a fallback is immediate.
+- **No mixing:** while the external market is in use, the exchange's public
+  trades are not delivered, and external trades from before a switch are not
+  replayed. Only the newest external book is delivered (coalesced).
+- **Who:** only operator engines are configured this way; participants'
+  engines see only the exchange. External trades have the venue's trade ID
+  (`hyperliquid:<tid>`), the maker side derived from the aggressor side, and no
+  order IDs.
+- `bot-runner/examples/follow_maker.py` quotes around the followed mid and
+  leaves its quotes alone while on the exchange's own book.
 
 # Session event loop
 
@@ -197,6 +223,9 @@ strategy is affordable at hackathon scale; one shared engine is preferred.
 - Limits on a worker's log output; a strategy printing in a loop floods the
   engine's logs.
 - Whether the strategy layer ships as a separate participant-facing package.
+- Hyperliquid's trade `side` is read as the aggressor's side (`B` bought);
+  confirm against observed data. Hyperliquid's book is in its own tick and lot
+  sizes; strategies align their orders to this exchange's instrument.
 - Command stream retention: the engine rebuilds state from the whole stream,
   so trimming must not drop the latest command of a running bot.
 - Grant renewal for long-running bots: who issues the replacement grant before

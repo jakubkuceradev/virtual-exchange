@@ -47,10 +47,18 @@ book again under the latest time. That entry supersedes the earlier one.
 `OrderBookSnapshotStream` (`hyperliquid_ob_snapshot`) uses `l2Book` with
 `fast`, so it carries only 5 levels per side.
 
+Since 2026-11-28 the service connects to Redis over TCP as its own ACL user
+(`REDIS_URL`, `REDIS_PASSWORD_FILE`, like the other services), reconnects to
+Hyperliquid with backoff (2 s doubling to 30 s, reset once a connection
+delivered data; a new connection starts from a fresh `l2` snapshot), and trims
+each stream to roughly 10,000 entries. `data` runs the rebuilt book
+(`hyperliquid_ob_snapshot_fast`) and trades (`hyperliquid_trades`); the 5-level
+`OrderBookSnapshotStream` exists but is not run. Consumers: operator bot
+engines, which follow this market ([external market data](/bot-runner.md)).
+
 # Open questions
 
-- Reconnection is not implemented. A dropped connection ends the stream.
-- Consumers and retention for the Redis streams are not yet defined.
+- Whether other coins or a synthetic generator replace or add to BTC.
 
 # Citations
 
