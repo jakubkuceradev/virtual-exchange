@@ -2,6 +2,8 @@
 
 ## 2026-11-28
 
+* **Bots following Hyperliquid**: Operator engines can follow an external market: with `MARKET_BOOK_STREAM`/`MARKET_TRADES_STREAM` set, strategies see Hyperliquid's book and trades (`ctx.market_source` = `hyperliquid`) while the newest book is under 5 s old, and the exchange's own otherwise; orders, fills and balances stay on the exchange. The data service now uses TCP Redis with an ACL user, reconnects with backoff, trims its streams, and has an image and entry point. A fair-price-only stream was considered and replaced by this.
+
 * **Redis transport**: Decided Redis runs on an internal Docker network over TCP (not a shared Unix socket), with per-role ACL users (backend writes commands and reads status; each engine reads its own commands and writes status), passwords as files and an append-only file. Added the bot-runner image (UID 10001, heartbeat-file health check).
 
 * **Bot status reporting**: Decided the engine reports each bot run as `running` (worker loaded, session synchronised, `on_start` ran), `failed` (with reason) or `stopped` on one shared Redis stream, `bot-runner:status`; the latest entry per bot run is its state. Closes the reporting open question. The sandbox is deferred to the deployment stage.
