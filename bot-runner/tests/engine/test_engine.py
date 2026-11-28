@@ -8,6 +8,7 @@ import fakeredis
 import pytest
 
 from bot_runner.engine import (
+    BotStatus,
     Engine,
     EngineConfig,
     InvalidCommand,
@@ -103,6 +104,7 @@ class FakeSession:
         self.command = command
         self.fail_with = fail_with
         self.stopped = asyncio.Event()
+        self.started = asyncio.Event()
 
     def stop(self) -> None:
         self.stopped.set()
@@ -110,16 +112,39 @@ class FakeSession:
     async def run_async(self) -> None:
         if self.fail_with is not None:
             raise self.fail_with
+        self.started.set()  # as if synchronised with the exchange
         await self.stopped.wait()
 
 
+class Statuses:
+    """An in-memory status sink; ``fail_first`` publishes fail, like Redis down."""
+
+    def __init__(self, fail_first=0) -> None:
+        self.reports: list[BotStatus] = []
+        self.fail_first = fail_first
+
+    async def publish(self, status):
+        if self.fail_first:
+            self.fail_first -= 1
+            raise ConnectionError("redis is down")
+        self.reports.append(status)
+
+    def of(self, run_id):
+        return [s.state.value for s in self.reports if s.bot_run_id == run_id]
+
+    def reason(self, run_id):
+        return next(s.reason for s in self.reports if s.bot_run_id == run_id)
+
+
 class RecordingEngine(Engine):
-    def __init__(self, commands, fail=None, credentials=None) -> None:
-        config = EngineConfig("http://x", "redis://x")
+    def __init__(self, commands, fail=None, credentials=None, statuses=None) -> None:
+        config = EngineConfig("http://x", "redis://x", engine_id="e1")
+        self.statuses = statuses or Statuses()
         super().__init__(
             config,
             commands,
             credentials=credentials or (lambda command: StaticToken("t")),
+            status=self.statuses,
         )
         self.created: list[FakeSession] = []
         self.hosts = []
@@ -175,6 +200,11 @@ def test_backlog_keeps_the_latest_command_per_bot():
     asyncio.run(with_engine(engine, scenario))
     assert all(s.stopped.is_set() for s in engine.created)  # stopped on exit
     assert engine.workers_exited()
+    assert engine.statuses.of("r1") == []  # its latest command was a stop
+    assert engine.statuses.of("r2") == ["running", "stopped"]
+    assert engine.statuses.of("r3") == ["failed"]
+    assert "found none" in engine.statuses.reason("r3")
+    assert {s.engine_id for s in engine.statuses.reports} == {"e1"}
 
 
 def test_start_repeat_restart_and_stop():
@@ -199,6 +229,7 @@ def test_start_repeat_restart_and_stop():
     assert len(engine.created) == 2
     assert [h.strategy_class for h in engine.hosts] == ["Bot", "OtherBot"]
     assert engine.workers_exited()
+    assert engine.statuses.of("r1") == ["running", "stopped", "running", "stopped"]
 
 
 def test_a_failing_session_stops_only_its_own_bot(caplog):
@@ -215,6 +246,9 @@ def test_a_failing_session_stops_only_its_own_bot(caplog):
         asyncio.run(with_engine(engine, scenario))
     assert "bot run bad stopped" in caplog.text
     assert engine.workers_exited()  # the failed bot's worker too
+    assert engine.statuses.of("bad") == ["failed"]
+    assert "4401" in engine.statuses.reason("bad")
+    assert engine.statuses.of("good") == ["running", "stopped"]
 
 
 def test_missing_credentials_keep_a_bot_from_starting(caplog):
@@ -234,6 +268,22 @@ def test_missing_credentials_keep_a_bot_from_starting(caplog):
         asyncio.run(with_engine(engine, scenario))
     assert "no token for account nobody" in caplog.text
     assert len(engine.hosts) == 1  # no worker was spawned for r1
+    assert engine.statuses.of("r1") == ["failed"]
+    assert engine.statuses.reason("r1") == "no token for account nobody"
+
+
+def test_reports_survive_a_status_outage_without_holding_up_bots():
+    commands = Commands([start("r1")])
+    engine = RecordingEngine(commands, statuses=Statuses(fail_first=1))
+
+    async def scenario():
+        await until(lambda: engine.created and engine.created[0].started.is_set())
+        # The bot runs although its "running" report could not be sent yet.
+        assert "r1" in engine.running
+        await until(lambda: engine.statuses.of("r1") == ["running"], timeout=5)
+
+    asyncio.run(with_engine(engine, scenario))
+    assert engine.statuses.of("r1") == ["running", "stopped"]  # flushed on exit
 
 
 def test_shutdown_waits_for_a_bot_that_was_already_stopping():

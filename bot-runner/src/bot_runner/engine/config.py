@@ -13,6 +13,8 @@ class EngineConfig:
     redis_url: str = field(repr=False)  # may carry a password
     #: Names this engine's command stream: ``bot-runner:<engine_id>:commands``.
     engine_id: str = "default"
+    #: One status stream shared by all engines; entries carry the engine ID.
+    status_key: str = "bot-runner:status"
     #: Where per-account tokens live until bot session grants exist.
     tokens_dir: Path = Path("tokens")
     #: Seconds a strategy worker gets to answer one callback, and to load.

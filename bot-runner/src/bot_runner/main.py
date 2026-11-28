@@ -27,6 +27,7 @@ from redis.asyncio import Redis
 from bot_runner.engine.command_source import RedisCommands
 from bot_runner.engine.config import EngineConfig
 from bot_runner.engine.engine import Engine
+from bot_runner.engine.status import RedisStatus
 from bot_runner.host.base import HostError
 from bot_runner.host.inprocess import InProcessHost
 from bot_runner.host.loader import StrategyError
@@ -78,7 +79,11 @@ def run_session(args: argparse.Namespace) -> None:
 def run_engine(args: argparse.Namespace) -> None:
     config = EngineConfig.from_env()
     redis = Redis.from_url(config.redis_url)
-    Engine(config, RedisCommands(redis, config.stream_key)).run()
+    Engine(
+        config,
+        RedisCommands(redis, config.stream_key),
+        status=RedisStatus(redis, config.status_key),
+    ).run()
 
 
 def main(argv: list[str] | None = None) -> None:

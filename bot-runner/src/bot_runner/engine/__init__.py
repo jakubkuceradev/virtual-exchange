@@ -11,15 +11,20 @@ from bot_runner.engine.commands import (
 )
 from bot_runner.engine.config import EngineConfig
 from bot_runner.engine.engine import Engine
+from bot_runner.engine.status import BotState, BotStatus, RedisStatus, StatusSink
 
 __all__ = [
     "Command",
     "CommandSource",
+    "BotState",
+    "BotStatus",
     "Engine",
     "EngineConfig",
     "InvalidCommand",
     "RedisCommands",
+    "RedisStatus",
     "StartBot",
+    "StatusSink",
     "StopBot",
     "StrategySource",
     "parse_command",

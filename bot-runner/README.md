@@ -99,6 +99,24 @@ The engine reads the Redis stream `bot-runner:<ENGINE_ID>:commands` (default
 - Until bot session grants exist, each account's token is read from
   `BOT_TOKENS_DIR/<account_id>`; commands carry no secrets.
 
+The engine reports each bot run's state to the Redis stream `bot-runner:status`
+(shared by all engines). Each entry has one field, `status`, holding JSON:
+
+```json
+{"bot_run_id": "r1", "state": "running", "reason": null, "engine_id": "default",
+ "at": "2026-11-28T10:00:00+00:00"}
+```
+
+- `running`: the worker loaded the strategy, the session synchronised with the
+  exchange and `on_start` ran; the bot is trading.
+- `failed`: it could not start (refused code, missing token, worker failure) or
+  its session ended on an error; `reason` says why. It stays down until the
+  next start.
+- `stopped`: a stop command, a restart with new settings, or engine shutdown.
+
+The latest entry for a bot run is its current state. Reports are queued and
+retried, so a Redis outage never holds up a bot.
+
 | Variable | Meaning |
 | --- | --- |
 | `REDIS_URL` | Redis connection URL |

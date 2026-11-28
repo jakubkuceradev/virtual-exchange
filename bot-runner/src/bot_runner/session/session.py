@@ -112,6 +112,9 @@ class Session:
         self._stream: Stream | None = None
         # Created here so a stop() before run_async() starts is not lost.
         self._stop = asyncio.Event()
+        #: Set once the first synchronisation finished and ``on_start`` ran:
+        #: the bot is up. Stays set across later reconnects.
+        self.started = asyncio.Event()
         self._started = False
         self._connection_synced = False
         self._process_id: str | None = None
@@ -259,7 +262,7 @@ class Session:
         self._process_id = first.process_id
         self._synced_commit = account.commit_id
         self._sequences = sequences
-        self._session_synced = True
+        self._connection_synced = True
         self.logger.info(
             "synchronised at commit %d: %d open orders, cash %s, position %s",
             account.commit_id,
@@ -273,6 +276,7 @@ class Session:
         for order in changed:
             await self._dispatch(OrderChanged(order))
         await self._dispatch(BookChanged())
+        self.started.set()
         return True
 
     def _apply_account(self, account: AccountSnapshot) -> list[Order]:
