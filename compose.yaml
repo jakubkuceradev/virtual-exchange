@@ -33,7 +33,11 @@ services:
     volumes:
       - ./redis:/usr/local/etc/redis:ro
       - redis-data:/data
-    secrets: [redis-backend-password, redis-engine-password]
+    secrets:
+      - redis-backend-password
+      - redis-engine-password
+      - redis-operators-password
+      - redis-data-password
     networks: [bus]  # internal only; no published port
     healthcheck:
       test: ["CMD", "redis-cli", "--user", "health", "--pass", "none", "--no-auth-warning", "ping"]
@@ -61,6 +65,20 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # Hyperliquid market data for operator bots (see data/README.md).
+  data:
+    build: ./data
+    profiles: [bots]
+    environment:
+      REDIS_URL: redis://data@redis:6379/0
+      REDIS_PASSWORD_FILE: /run/secrets/redis-data-password
+    secrets: [redis-data-password]
+    networks: [default, bus]  # Hyperliquid through default, Redis on bus
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
 networks:
   # No route outside and no published ports: only services attached to it,
   # never the exchange, can reach Redis.
@@ -72,6 +90,10 @@ secrets:
     file: ./.secrets/redis-backend-password
   redis-engine-password:
     file: ./.secrets/redis-engine-password
+  redis-operators-password:
+    file: ./.secrets/redis-operators-password
+  redis-data-password:
+    file: ./.secrets/redis-data-password
 
 volumes:
   exchange-state:

@@ -1,13 +1,16 @@
 # Local full stack with bots: the exchange with trading accounts, the website
-# backend with its store and Redis, and the bot engine. Configuration comes
-# from .secrets/, created by dev/secrets.sh. From the repository root:
+# backend with its store and Redis, the bot engine, and a second exchange
+# (BTC-SIM) whose operator bots follow Hyperliquid. Configuration comes from
+# .secrets/, created by dev/secrets.sh. From the repository root:
 #
 #   sh dev/secrets.sh
 #   alias dc='docker compose -f compose.yaml -f compose.dev.yaml --profile bots'
 #   dc build
 #   dc run --rm --no-deps api python -m virtual_exchange.admin init-store
 #   dc run --rm --no-deps website-backend python -m pqc_website.admin init-store
+#   dc run --rm --no-deps api-btc python -m virtual_exchange.admin init-store
 #   dc up
+#   sh dev/operator-bot.sh start mm-1 bot-runner/examples/follow_maker.py
 #
 # Then open http://127.0.0.1:8080 and connect with .secrets/exchange/alice.token.
 # `dc down -v` removes the stores; run both init-store commands again after it.
@@ -39,9 +42,47 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # The simulated BTC market: its own exchange, quoted by operator bots that
+  # follow Hyperliquid (data service) and fall back to this exchange's book.
+  api-btc:
+    build: ./exchange
+    environment:
+      EXCHANGE_AUTH_CONFIG: /run/exchange/auth.json
+      EXCHANGE_TRADING_CONFIG: /run/exchange/trading.json
+    volumes:
+      - exchange-btc-state:/var/lib/virtual-exchange
+      - ./.secrets/exchange-btc/auth.json:/run/exchange/auth.json:ro
+      - ./.secrets/exchange-btc/trading.json:/run/exchange/trading.json:ro
+    ports:
+      - "127.0.0.1:${BTC_PORT:-8002}:8000"
+    restart: unless-stopped
+
+  bot-runner-operators:
+    build: ./bot-runner
+    profiles: [bots]
+    environment:
+      EXCHANGE_URL: http://api-btc:8000
+      REDIS_URL: redis://engine-operators@redis:6379/0
+      REDIS_PASSWORD_FILE: /run/secrets/redis-operators-password
+      ENGINE_ID: operators
+      BOT_TOKENS_DIR: /run/bot-tokens
+      MARKET_BOOK_STREAM: hyperliquid_ob_snapshot_fast
+      MARKET_TRADES_STREAM: hyperliquid_trades
+    volumes:
+      - ./.secrets/bot-tokens:/run/bot-tokens:ro
+    secrets: [redis-operators-password]
+    networks: [default, bus]
+    depends_on:
+      api-btc:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
 secrets:
   exchange-observer-token:
     file: ./.secrets/exchange/observer.token
 
 volumes:
   website-state:
+  exchange-btc-state:

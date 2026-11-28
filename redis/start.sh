@@ -5,6 +5,9 @@
 # strategy source), so every role gets only what it needs:
 #   backend         writes bot-runner:*:commands, reads bot-runner:status
 #   engine-default  reads bot-runner:default:commands, writes bot-runner:status
+#   engine-operators  same for bot-runner:operators:commands; also reads the
+#                   Hyperliquid streams its bots follow
+#   data            appends to the Hyperliquid streams (hyperliquid_*)
 #   health          PING only, for the container health check
 #   default         disabled
 # Only SHA-256 digests of the passwords are written, to a private file.
@@ -25,12 +28,16 @@ digest() {
 
 backend=$(digest redis-backend-password)
 engine=$(digest redis-engine-password)
+operators=$(digest redis-operators-password)
+data=$(digest redis-data-password)
 
 umask 077
 cat > "$ACL_FILE" <<EOF
 user default off
 user backend on #$backend resetchannels -@all +ping +client|setinfo +xadd +xread +xrange +xrevrange %W~bot-runner:*:commands %R~bot-runner:status
 user engine-default on #$engine resetchannels -@all +ping +client|setinfo +xadd +xread %R~bot-runner:default:commands %W~bot-runner:status
+user engine-operators on #$operators resetchannels -@all +ping +client|setinfo +xadd +xread +xrevrange %R~bot-runner:operators:commands %W~bot-runner:status %R~hyperliquid_*
+user data on #$data resetchannels -@all +ping +client|setinfo +xadd %W~hyperliquid_*
 user health on nopass resetchannels -@all +ping
 EOF
 
