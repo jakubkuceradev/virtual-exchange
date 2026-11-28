@@ -65,6 +65,16 @@ path. The backend and engines hold narrow credentials for
 engines) communicate with each other through Redis; see
 [bot runner](/bot-runner.md) for the backend-to-engine commands.
 
+Redis is reached over TCP on an internal Docker network that has no published
+ports and that the exchange does not join (decided 2026-11-28; chosen over a
+shared Unix socket as easier to start and maintain on one host). Authority
+comes from Redis ACL users, not the network: the backend may only write
+command streams and read the status stream, an engine may only read its own
+command stream and write status, and the default user is disabled, because
+writing a command stream amounts to running code. Passwords reach services as
+files, and Redis keeps an append-only file, since engines rebuild their state
+from the command streams. Moving engines to another host would need TLS.
+
 ## Reversibility and information hiding
 
 Each application owns its eventual dependencies, tests, and build configuration.

@@ -198,8 +198,7 @@ strategy is affordable at hackathon scale; one shared engine is preferred.
   engine's logs.
 - Whether the strategy layer ships as a separate participant-facing package.
 - Command stream retention: the engine rebuilds state from the whole stream,
-  so trimming must not drop the latest command of a running bot. Redis
-  authentication and persistence; Redis is not yet in `compose.yaml`.
+  so trimming must not drop the latest command of a running bot.
 - Grant renewal for long-running bots: who issues the replacement grant before
   expiry, and how it reaches a running engine.
 - Engine-side action limits (order size, open orders, actions per callback).

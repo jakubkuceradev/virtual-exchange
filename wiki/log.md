@@ -2,6 +2,8 @@
 
 ## 2026-11-28
 
+* **Redis transport**: Decided Redis runs on an internal Docker network over TCP (not a shared Unix socket), with per-role ACL users (backend writes commands and reads status; each engine reads its own commands and writes status), passwords as files and an append-only file. Added the bot-runner image (UID 10001, heartbeat-file health check).
+
 * **Bot status reporting**: Decided the engine reports each bot run as `running` (worker loaded, session synchronised, `on_start` ran), `failed` (with reason) or `stopped` on one shared Redis stream, `bot-runner:status`; the latest entry per bot run is its state. Closes the reporting open question. The sandbox is deferred to the deployment stage.
 
 * **Strategy workers**: Decided the engine never imports or runs strategy code; each bot's strategy runs in its own worker process behind `SubprocessHost` (JSON lines over pipes, empty environment, per-call deadline, killed on failure, no auto-restart). `InProcessHost` remains for `bot-runner run`, tests and inside workers. Workers share the engine's OS user, so the sandbox is still required for untrusted code.
