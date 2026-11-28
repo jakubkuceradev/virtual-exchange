@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import httpx2
-from fake_exchange import FakeExchange, frame, trade
+from fake_exchange import TRADES, FakeExchange, frame, trade
 from websockets.asyncio.server import serve
 
 from bot_runner.host import InProcessHost
@@ -69,7 +69,7 @@ def test_the_external_market_is_used_while_fresh_with_exchange_fallback():
             try:
                 await until(lambda: session.started.is_set())
                 # External updates reach the strategy; exchange trades do not.
-                fake.send(frame("trades", "update", 3, 12, [trade("100")]))
+                fake.send(frame(TRADES, "update", 3, 12, [trade("100")]))
                 market.publish_trade(external_trade("90000.5"))
                 market.publish_book(book("90002", "90003"), datetime.now(UTC))
                 await until(
@@ -80,7 +80,7 @@ def test_the_external_market_is_used_while_fresh_with_exchange_fallback():
                 # No external book for 5 s: back to the exchange's book and trades.
                 market.book_at = datetime.now(UTC) - timedelta(seconds=6)
                 await until(lambda: ("book", "exchange", D("99")) in strategy.events)
-                fake.send(frame("trades", "update", 4, 13, [trade("100.5")]))
+                fake.send(frame(TRADES, "update", 4, 13, [trade("100.5")]))
                 await until(
                     lambda: ("trade", "exchange", D("100.5")) in strategy.events
                 )
@@ -124,7 +124,7 @@ def test_without_external_data_the_exchange_market_is_used():
             runner = asyncio.create_task(session.run_async())
             try:
                 await until(lambda: session.started.is_set())
-                fake.send(frame("trades", "update", 3, 12, [trade("100")]))
+                fake.send(frame(TRADES, "update", 3, 12, [trade("100")]))
                 await until(lambda: ("trade", "exchange", D("100")) in strategy.events)
             finally:
                 session.stop()

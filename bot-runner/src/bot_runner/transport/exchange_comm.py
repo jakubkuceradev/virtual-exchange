@@ -85,7 +85,8 @@ class ExchangeComm:
         body = await self._request("GET", "/instruments")
         return tuple(Instrument.from_wire(raw) for raw in body["data"])
 
-    async def account_snapshot(self) -> AccountSnapshot:
+    async def account_snapshot(self, instrument_id: str) -> AccountSnapshot:
+        """Balances of every asset, and the account's orders on one instrument."""
         body = await self._request("GET", "/account/snapshot")
         return AccountSnapshot(
             body["process_id"],
@@ -94,7 +95,11 @@ class ExchangeComm:
                 raw["asset_id"]: Decimal(raw["available"]) + Decimal(raw["reserved"])
                 for raw in body["balances"]
             },
-            tuple(Order.from_wire(raw) for raw in body["orders"]),
+            tuple(
+                Order.from_wire(raw)
+                for raw in body["orders"]
+                if raw["instrument_id"] == instrument_id
+            ),
         )
 
     async def place(self, instrument_id: str, order: Place) -> str:

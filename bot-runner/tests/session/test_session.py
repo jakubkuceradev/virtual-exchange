@@ -5,7 +5,7 @@ from decimal import Decimal
 
 import httpx2
 import pytest
-from fake_exchange import FakeExchange, frame, order, trade
+from fake_exchange import BOOK, TRADES, FakeExchange, frame, order, trade
 from websockets.asyncio.server import serve
 
 from bot_runner.host import HostError, InProcessHost, SubprocessHost
@@ -93,8 +93,8 @@ def test_sync_callbacks_and_actions():
         assert session.context().pending == (place,)
         fake.send(frame("orders", "update", 1, 11, [order("o1", client="c")]))
         change = {"side": "buy", "price": "99.5", "quantity": "1"}
-        fake.send(frame("book", "update", 6, 11, [change]))
-        fake.send(frame("trades", "update", 3, 12, [trade("100")]))
+        fake.send(frame(BOOK, "update", 6, 11, [change]))
+        fake.send(frame(TRADES, "update", 3, 12, [trade("100")]))
         await until(lambda: ("trade", Decimal("100")) in strategy.events)
         assert session.unconfirmed == {}
         assert list(session.context().open_orders) == ["o1"]
@@ -109,6 +109,24 @@ def test_sync_callbacks_and_actions():
     ]
     assert session.balances.cash == Decimal("1000")
     assert session.balances.position == Decimal("2")
+
+
+def test_orders_on_other_instruments_are_not_the_sessions():
+    fake = FakeExchange()
+    elsewhere = {**order("x1"), "instrument_id": "XYZ-USD"}
+    fake.orders = [order("o1"), elsewhere]
+    strategy = Recorder()
+
+    async def scenario(session):
+        await until(lambda: strategy.events)
+        assert list(session.open_orders) == ["o1"]
+        other = {**order("x2"), "instrument_id": "XYZ-USD"}
+        fake.send(frame("orders", "update", 1, 11, [other, order("o2")]))
+        await until(lambda: ("order", "o2", "open") in strategy.events)
+
+    session = asyncio.run(drive(fake, strategy, scenario))
+    assert sorted(session.open_orders) == ["o1", "o2"]
+    assert not [e for e in strategy.events if e[0] == "order" and e[1][0] == "x"]
 
 
 def test_private_updates_in_the_snapshot_are_skipped_and_fills_settle():
@@ -143,8 +161,8 @@ def test_private_updates_in_the_snapshot_are_skipped_and_fills_settle():
 @pytest.mark.parametrize(
     "broken",
     [
-        frame("book", "update", 7, 11, []),  # sequence 6 is missing
-        frame("control", "heartbeat", 0, 11, {"channels": {"book": 6}}),
+        frame(BOOK, "update", 7, 11, []),  # sequence 6 is missing
+        frame("control", "heartbeat", 0, 11, {"channels": {BOOK: 6}}),
     ],
     ids=["gap", "stale-heartbeat"],
 )
@@ -172,7 +190,7 @@ def test_resync_reports_orders_that_changed_while_disconnected():
         fake.orders = [
             order("o1", status="filled", version=5, filled="1", remaining="0")
         ]
-        fake.send(frame("book", "update", 9, 11, []))  # gap
+        fake.send(frame(BOOK, "update", 9, 11, []))  # gap
         await until(lambda: ("order", "o1", "filled") in strategy.events)
 
     session = asyncio.run(drive(fake, strategy, scenario))

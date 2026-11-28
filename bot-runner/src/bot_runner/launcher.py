@@ -4,6 +4,7 @@ Meant to run once whenever the application starts. The fleet file (TOML) names
 an engine and lists bots::
 
     engine_id = "operators"
+    instrument_id = "QCX-EUR"                 # every bot's market, unless it names one
 
     [[bots]]
     name = "mm-01"                            # the bot run ID is "fleet:mm-01"
@@ -44,6 +45,7 @@ class FleetBot:
     account_id: str
     strategy: Path
     params: dict[str, Any] = field(default_factory=dict)
+    instrument_id: str | None = None  # None: the engine's first listed instrument
 
     @property
     def run_id(self) -> str:
@@ -59,7 +61,7 @@ class FleetBot:
         )
 
     def start_command(self) -> dict[str, Any]:
-        return {
+        command: dict[str, Any] = {
             "type": "start",
             "bot_run_id": self.run_id,
             "account_id": self.account_id,
@@ -69,6 +71,9 @@ class FleetBot:
                 "source": self.source(),
             },
         }
+        if self.instrument_id:
+            command["instrument_id"] = self.instrument_id
+        return command
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,6 +102,7 @@ def load_fleet(path: Path) -> Fleet:
                 account_id=str(entry["account_id"]),
                 strategy=(path.parent / entry["strategy"]).resolve(),
                 params=dict(entry.get("params", {})),
+                instrument_id=entry.get("instrument_id", raw.get("instrument_id")),
             )
         except (KeyError, TypeError) as error:
             raise FleetError(f"bot entry {entry!r} is missing {error}") from None

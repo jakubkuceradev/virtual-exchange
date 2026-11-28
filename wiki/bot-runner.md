@@ -74,6 +74,17 @@ in `bot-runner run` (local development, debuggers work) and in tests; the
 engine never uses it in its own process. `bot-runner run --subprocess` runs a
 strategy in a worker exactly as the engine does.
 
+# Instruments
+
+Decided 2026-11-28: an exchange may list several instruments
+([trading slice](/trading-slice.md#instruments)). A session trades one, named by
+its start command (`instrument_id`; the first listed when absent), subscribes
+to that instrument's `book:<id>` and `trades:<id>` channels, and keeps only the
+account's orders and fills on that instrument, so a bot never sees, tracks or
+cancels its owner's orders on another market. Balances are the instrument's
+base and quote assets. The fleet file names a market for all bots
+(`instrument_id`), which a bot entry may override.
+
 # Strategy contract
 
 A strategy subclasses `BaseStrategy`, implements `on_ob_change(book, ctx)`,

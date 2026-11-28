@@ -64,7 +64,6 @@ from bot_runner.transport.stream import (
     StreamRejected,
 )
 
-CHANNELS = ("book", "trades", "orders", "fills")
 LIVENESS_TIMEOUT = 30.0  # the exchange sends a heartbeat every 10 s
 #: Seconds between checks of the external market, when there is one.
 MARKET_CHECK_INTERVAL = 0.1
@@ -226,7 +225,8 @@ class Session:
     async def _connection(self) -> None:
         if self.instrument is None:
             await self._bootstrap()
-        async with Stream(self.config.ws_url, CHANNELS, self._token) as stream:
+        channels = (self._book_channel, self._trades_channel, "orders", "fills")
+        async with Stream(self.config.ws_url, channels, self._token) as stream:
             self._stream = stream
             try:
                 if await self._sync(stream):
@@ -242,6 +242,9 @@ class Session:
         if not matches:
             raise FatalError(f"the exchange does not list {wanted}")
         self.instrument = matches[0]
+        # Market channels are per instrument; orders and fills are account-wide.
+        self._book_channel = f"book:{self.instrument.instrument_id}"
+        self._trades_channel = f"trades:{self.instrument.instrument_id}"
         self.logger.info(
             "account %s trading %s", self.account_id, self.instrument.instrument_id
         )
@@ -259,7 +262,7 @@ class Session:
             message = await stream.get(LIVENESS_TIMEOUT)
             if message is None:
                 return False
-            if message.channel != "book":
+            if message.channel != self._book_channel:
                 raise StreamLost(f"unexpected {message.channel} before the snapshot")
             if message.type == "snapshot":
                 bids, asks = message.payload["bids"], message.payload["asks"]
@@ -270,7 +273,7 @@ class Session:
         self.book.replace(bids, asks)
 
         # Subscribed first, so nothing committed after S can be missed.
-        account = await self._rest.account_snapshot()
+        account = await self._rest.account_snapshot(self.instrument.instrument_id)
         if account.process_id != first.process_id:
             raise StreamLost("the exchange restarted during synchronisation")
         changed = self._apply_account(account)
@@ -392,26 +395,32 @@ class Session:
         if message.type != "update":
             raise StreamLost(f"unexpected {message.type} on {message.channel}")
         self._sequences.advance(message)
-        if message.channel == "book":
+        if message.channel == self._book_channel:
             self.book.apply(message.payload)
             return True
-        if message.channel == "trades":
+        if message.channel == self._trades_channel:
             if not self._external:
                 for raw in message.payload:
                     await self._dispatch(TradeHappened(Trade.from_wire(raw)))
         elif message.commit_id <= self._synced_commit:
             pass  # already part of the account snapshot
         elif message.channel == "orders":
-            for raw in message.payload:
+            for raw in self._mine(message.payload):
                 order = Order.from_wire(raw)
                 if self._track(order):
                     await self._dispatch(OrderChanged(order))
         elif message.channel == "fills":
-            for raw in message.payload:
+            for raw in self._mine(message.payload):
                 fill = Fill.from_wire(raw)
                 self._settle(fill)
                 await self._dispatch(Filled(fill))
         return False
+
+    def _mine(self, records: list[dict]) -> list[dict]:
+        """The account's orders or fills on this session's instrument only."""
+        return [
+            r for r in records if r["instrument_id"] == self.instrument.instrument_id
+        ]
 
     def _track(self, order: Order) -> bool:
         current = self.open_orders.get(order.order_id)
@@ -507,7 +516,9 @@ class Session:
         """Best effort: cancel what the exchange says is open."""
         try:
             async with asyncio.timeout(EXIT_TIMEOUT):
-                account = await self._rest.account_snapshot()
+                account = await self._rest.account_snapshot(
+                    self.instrument.instrument_id
+                )
                 open_ids = [o.order_id for o in account.orders if o.is_open]
                 for order_id in open_ids:
                     try:

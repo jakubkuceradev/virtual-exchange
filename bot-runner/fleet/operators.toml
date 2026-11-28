@@ -1,4 +1,4 @@
-# Operator bots on the BTC-SIM exchange, following Hyperliquid's BTC market.
+# Operator bots on QCX-EUR, following Hyperliquid's BTC market.
 # `bot-runner launch` starts every bot below on the engine named here, each
 # on its own account (unlimited funding, see dev/secrets.sh) with its own
 # parameters; anything not given takes the strategy's DEFAULTS. To retire a
@@ -6,6 +6,8 @@
 # Generated once with a fixed seed; edit freely.
 
 engine_id = "operators"
+# Every bot trades this market unless its entry names another.
+instrument_id = "QCX-EUR"
 
 [[bots]]
 name = "mm-01"

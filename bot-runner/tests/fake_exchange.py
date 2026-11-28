@@ -12,6 +12,8 @@ INSTRUMENT = {
     "price_increment": "0.01",
     "quantity_increment": "0.1",
 }
+#: The instrument's market channels; orders and fills are account-wide.
+BOOK, TRADES = "book:ABC-USD", "trades:ABC-USD"
 
 
 def frame(channel, kind, sequence, commit_id, payload, process_id="p1"):
@@ -68,7 +70,7 @@ def respond(body, status=200):
 
 class FakeExchange:
     def __init__(self) -> None:
-        self.baselines = {"book": 5, "fills": 0, "orders": 0, "trades": 2}
+        self.baselines = {BOOK: 5, "fills": 0, "orders": 0, TRADES: 2}
         self.commit = 10
         self.orders: list[dict] = []  # what /account/snapshot reports
         self.posts: list[dict] = []
@@ -156,7 +158,7 @@ class FakeExchange:
             ("snapshot_end", {}),
         ):
             await connection.send(
-                frame("book", kind, self.baselines["book"], self.commit, payload)
+                frame(BOOK, kind, self.baselines[BOOK], self.commit, payload)
             )
         self.outbox = outbox = asyncio.Queue()
         closed = asyncio.create_task(connection.wait_closed())

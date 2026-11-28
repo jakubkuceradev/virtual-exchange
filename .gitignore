@@ -13,3 +13,9 @@ build/
 !.env.example
 *.lnk
 .secrets/
+# Frontend dependencies, builds and test output
+node_modules/
+dist-mock/
+playwright-report/
+test-results/
+*.tsbuildinfo
