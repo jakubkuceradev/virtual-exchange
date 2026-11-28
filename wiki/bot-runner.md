@@ -218,7 +218,9 @@ parameters appended to the strategy source as `PARAMS`, and stops fleet bots
 no longer in the file; identical repeated starts are ignored by the engine.
 The first fleet is 15 market makers and 15 directional takers on QCX-EUR,
 following Hyperliquid with parameters generated once and edited by hand
-(`bot-runner/README.md`). Accounts are unlimited-funding operator accounts, so
+(`bot-runner/README.md`). Decided 2026-11-29: the market should show a
+1-2 tick spread like a liquid venue, so a few makers quote a spread in this
+exchange's ticks (`half_spread_ticks`) and the rest in basis points for depth. Accounts are unlimited-funding operator accounts, so
 the bots are excluded from rankings. Managing operator bots from the website
 registry (admin role) remains planned; the fleet file is the source until then.
 

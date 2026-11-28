@@ -2,14 +2,19 @@
 
 ## 2026-11-29
 
+* **Tick-tight operator quotes**: The fleet maker takes `half_spread_ticks` as an alternative to `half_spread_bps`; with 1 it quotes a 1-2 tick spread. `mm-10` and `mm-13` quote 1 tick and `mm-04` 2 ticks from fair, requoting on a 0.5 bps move, so QCX-EUR's best spread falls from ~2 bps (~100 ticks) to 1-2 ticks.
+
 * **One exchange for participants and operator bots (dev stack)**: Merged the multi-instrument exchange and website into `integrate/multi-instrument-bots` with the multi-instrument bot runner. The dev exchange lists QC-EUR and QCX-EUR (configuration version 2); the separate `api-btc` BTC-SIM exchange is gone, and the operators engine and fleet trade QCX-EUR on the main exchange. `dev/operator-bot.sh` sends `instrument_id` (default QCX-EUR). Stores from the single-instrument exchange are refused, so the stack starts from `dc down -v`.
 
 ## 2026-11-28
 
 * **Bot runner on several instruments**: A session subscribes to its instrument's `book:<id>`/`trades:<id>` channels and keeps only the account's orders and fills on that instrument (also in the account snapshot), so a bot never cancels its owner's orders on another market. The fleet file names the operator fleet's market (`instrument_id = "QCX-EUR"`) and the launcher sends it.
 
+<<<<<<< HEAD
 * **Operator fleet in the dev stack**: `compose.dev.yaml` runs `bot-launcher` on every `up` as the new ACL user `launcher`; `dev/secrets.sh` creates the 30 fleet accounts on BTC-SIM. Verified with local processes against live Hyperliquid: all 30 bots started, followed Hyperliquid and kept a 27-level book within 0.1 of its price; in ~4 quiet minutes (BTC moved ~4 bps) there were 4 trades, mostly between makers, so the takers' entry thresholds (2-10 bps) may be too high for a quiet market.
 
+=======
+>>>>>>> feat/bot-runner-multi-instrument
 * **Operator fleet**: Added `bot-runner launch FLEET`, a one-shot launcher for the bots in a fleet file (run IDs `fleet:<name>`, parameters appended to the strategy as `PARAMS`, removed bots stopped), and `bot-runner/fleet/operators.toml`: 15 market makers and 15 directional takers on BTC-SIM following Hyperliquid, each on its own unlimited-funding account.
 
 * **BTC-SIM with Hyperliquid-following operator bots (dev stack)**: Merged `feat/fair-price` into `integrate/bot-runner`. Compose runs the `data` service (`bots` profile, ACL user `data`), and `compose.dev.yaml` adds the `BTC-SIM` exchange (`api-btc`) and the `operators` engine (ACL user `engine-operators`) following `hyperliquid_ob_snapshot_fast`/`hyperliquid_trades`; `dev/secrets.sh` creates its configuration and `dev/operator-bot.sh` starts an operator bot. Verified with local processes against live Hyperliquid: the example maker on `mm-1` quoted ±5 around Hyperliquid's mid and followed it, switched to the exchange's own book 5 s after the data service stopped and back once it returned, and cancelled its quotes on stop; the ACL refused the data user writing a command stream. The images were not run (no Docker daemon).

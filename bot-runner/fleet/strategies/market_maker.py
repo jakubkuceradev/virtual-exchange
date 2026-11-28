@@ -1,7 +1,8 @@
 """Fleet market maker: quotes around the market it follows, on this exchange.
 
 Quotes ``levels`` bids and asks around a fair price (the followed book's mid
-or microprice), shifted against its inventory, and requotes when the fair
+or microprice), the first ``half_spread_bps`` or ``half_spread_ticks`` away,
+shifted against its inventory, and requotes when the fair
 price moves by ``requote_bps`` or the quotes are older than
 ``max_quote_age`` seconds. It stops adding to a side once its position
 reaches ``max_position``. While the engine falls back to the exchange's own
@@ -17,6 +18,8 @@ from bot_runner.strategy import BaseStrategy, CancelAll, Place, Side
 
 DEFAULTS = {
     "half_spread_bps": 5,  # distance of the first level from the fair price
+    # Instead, in ticks of this exchange: 1 quotes a 1-2 tick spread.
+    "half_spread_ticks": None,
     "level_step_bps": 3,  # extra distance for each further level
     "levels": 2,
     "size": "0.01",  # BTC at the first level
@@ -38,6 +41,8 @@ class FleetMarketMaker(BaseStrategy):
     def __init__(self) -> None:
         p = {**DEFAULTS, **PARAMS}
         self.half_spread = Decimal(str(p["half_spread_bps"])) * BPS
+        ticks = p["half_spread_ticks"]
+        self.half_spread_ticks = None if ticks is None else Decimal(str(ticks))
         self.level_step = Decimal(str(p["level_step_bps"])) * BPS
         self.levels = int(p["levels"])
         self.size = Decimal(str(p["size"]))
@@ -96,17 +101,23 @@ class FleetMarketMaker(BaseStrategy):
     def quote(self, fair: Decimal, ctx):
         position = ctx.balances.position
         center = fair * (1 - self.skew * position)  # long: quote lower to sell
+        if self.half_spread_ticks is None:
+            inner = center * self.half_spread
+        else:
+            # Half a tick less: rounding outwards to the tick adds up to one.
+            tick = ctx.instrument.price_increment
+            inner = (self.half_spread_ticks - Decimal("0.5")) * tick
         orders = []
         for level in range(self.levels):
-            offset = self.half_spread + self.level_step * level
+            distance = inner + center * self.level_step * level
             size = ctx.instrument.align_quantity(self.size + self.size_step * level)
             if size <= 0:
                 continue
             if position < self.max_position:
-                price = ctx.instrument.align_price(center * (1 - offset), Side.BUY)
+                price = ctx.instrument.align_price(center - distance, Side.BUY)
                 orders.append(Place(Side.BUY, price, size))
             if position > -self.max_position:
-                price = ctx.instrument.align_price(center * (1 + offset), Side.SELL)
+                price = ctx.instrument.align_price(center + distance, Side.SELL)
                 orders.append(Place(Side.SELL, price, size))
         self.quoted_fair, self.quoted_at = fair, ctx.now
         return orders

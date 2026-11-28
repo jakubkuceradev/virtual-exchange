@@ -95,6 +95,22 @@ def test_the_maker_quotes_levels_around_the_mid(tmp_path):
     ]
 
 
+def test_a_spread_in_ticks_quotes_one_or_two_ticks_wide(tmp_path):
+    mm = strategy(
+        "market_maker.py", tmp_path, half_spread_ticks=1, level_step_bps=1, levels=2
+    )
+    on_tick = book("59990", "60010")  # fair 60000.00, on a tick
+    assert [o.price for o in mm.on_ob_change(on_tick, ctx(on_tick))] == [
+        D("59999.9"),
+        D("60000.1"),
+        D("59993.9"),  # further levels still step in bps
+        D("60006.1"),
+    ]
+    between = book("59990.0", "60010.1")  # fair 60000.05, between ticks
+    quotes = mm.on_ob_change(between, ctx(between))[:2]
+    assert [o.price for o in quotes] == [D("60000.0"), D("60000.1")]
+
+
 def test_inventory_skews_the_quotes_and_a_full_position_stops_buying(tmp_path):
     mm = strategy(
         "market_maker.py",
