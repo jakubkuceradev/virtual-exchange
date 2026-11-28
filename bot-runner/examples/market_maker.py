@@ -12,14 +12,19 @@ class MarketMaker(BaseStrategy):
     timer_interval = 5.0
     half_spread = Decimal("0.50")
     size = Decimal("1")
-    seed_price = Decimal("100")  # used until the market has a price
+    seed_price = Decimal("100")  # used until the market has a book or a trade
 
     def __init__(self) -> None:
         self.fair = self.seed_price
 
+    def follow_book(self, ctx: Context) -> None:
+        if ctx.book.mid is not None:
+            self.fair = ctx.book.mid
+
     def quote(self, ctx: Context):
         if ctx.open_orders or ctx.pending:
             return None
+        self.follow_book(ctx)
         bid = ctx.instrument.align_price(self.fair - self.half_spread, Side.BUY)
         ask = ctx.instrument.align_price(self.fair + self.half_spread, Side.SELL)
         return [Place(Side.BUY, bid, self.size), Place(Side.SELL, ask, self.size)]
@@ -40,6 +45,7 @@ class MarketMaker(BaseStrategy):
 
     def on_timer(self, ctx):
         # Re-centre: pull both quotes; on_order requotes once they are gone.
+        self.follow_book(ctx)
         prices = [o.limit_price for o in ctx.open_orders.values()]
         if prices and abs(sum(prices) / len(prices) - self.fair) > self.half_spread:
             return CancelAll()
