@@ -2,7 +2,9 @@
 
 Each command builds a private candidate, writes its changes to the store in one
 transaction, then applies them to memory and only then delivers observations.
-Memory keeps the live book, balances and counters; history lives in the store.
+Memory keeps the live books (one per instrument), balances and counters; history
+lives in the store. Balances are per asset and shared by every instrument that
+trades the asset; trade IDs form one sequence across instruments.
 """
 
 import asyncio
@@ -11,7 +13,7 @@ import hmac
 import json
 import logging
 import time
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -19,7 +21,14 @@ from decimal import Decimal
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from virtual_exchange.amounts import Amounts, OrderRejected, decimal
+from virtual_exchange.amounts import (
+    Amounts,
+    OrderRejected,
+    allocation,
+    asset_units,
+    decimal,
+    units,
+)
 from virtual_exchange.auth import require_permission
 from virtual_exchange.exchange.candles import GRANULARITY_SECONDS, CandleSeries
 from virtual_exchange.exchange.configuration import (
@@ -79,32 +88,37 @@ class TradingError(ValueError):
 
 @dataclass(slots=True)
 class _State:
-    """Committed in-memory state: the live book, balances and counters only."""
+    """Committed in-memory state: the live books, balances and counters only."""
 
-    engine: MatchingEngine
+    engines: dict[str, MatchingEngine]
     ledger: Ledger
     channels: dict[tuple[str, str], int]
     sequence: int = 0
+    #: The newest trade ID; trade IDs are shared by all instruments.
+    executions: int = 0
 
     def apply(self, candidate: _Candidate) -> None:
         """Absorb a durably committed candidate; only container updates remain."""
         if candidate.base is not self or candidate.sequence != self.sequence + 1:
             raise RuntimeError("candidate does not extend the current state")
-        self.engine.commit(candidate.engine)
+        self.engines[candidate.instrument_id].commit(candidate.engine)
         self.ledger = candidate.ledger
         self.channels.update(candidate.channels)
         self.sequence = candidate.sequence
+        self.executions += len(candidate.executions)
 
 
 @dataclass(slots=True)
 class _Candidate:
     """One command's private changes; discarded unless the whole command succeeds.
 
-    History stays in the store, so the cost of a command depends on open orders,
-    accounts and its own changes only.
+    A command trades one instrument, so only that book is forked. History stays
+    in the store, so the cost of a command depends on open orders, accounts and
+    its own changes only.
     """
 
     base: _State
+    instrument_id: str
     engine: MatchingEngine
     ledger: Ledger
     sequence: int
@@ -115,11 +129,23 @@ class _Candidate:
     new_order_id: str | None = None
 
     @classmethod
-    def of(cls, base: _State) -> _Candidate:
-        return cls(base, base.engine.fork(), base.ledger.fork(), base.sequence + 1)
+    def of(cls, base: _State, instrument_id: str) -> _Candidate:
+        return cls(
+            base,
+            instrument_id,
+            base.engines[instrument_id].fork(),
+            base.ledger.fork(),
+            base.sequence + 1,
+        )
 
     def channel(self, key: tuple[str, str]) -> int:
         return self.channels.get(key, self.base.channels.get(key, 0))
+
+    def open_orders(self) -> Iterator[OrderSnapshot]:
+        """Every book's open orders, this command's book as changed by it."""
+        for instrument_id, engine in self.base.engines.items():
+            book = self.engine if instrument_id == self.instrument_id else engine
+            yield from book.list_open_orders()
 
 
 class Exchange:
@@ -128,23 +154,27 @@ class Exchange:
     def __init__(
         self,
         *,
-        instrument: Instrument,
-        allocations: Mapping[str, tuple[Decimal, Decimal]],
+        instruments: Sequence[Instrument],
+        allocations: Mapping[str, Mapping[str, Decimal]],
         funding: Mapping[str, Funding] | None = None,
         store: Store | None = None,
         on_store_failure: Callable[[], None] | None = None,
     ) -> None:
         """Recover persisted state, applying configuration only where it is new.
 
-        Accounts absent from funding are funded; only operators assign policy.
-        Without a store, state lives in an ephemeral in-memory database. A
-        failed durable write leaves the exchange unavailable and calls
-        on_store_failure, which should end the process so recovery can run.
-        The exchange owns the store and closes it if construction fails.
+        allocations give each account's starting balance per asset; an omitted
+        asset starts at zero. Accounts absent from funding are funded; only
+        operators assign policy. Without a store, state lives in an ephemeral
+        in-memory database. A failed durable write leaves the exchange
+        unavailable and calls on_store_failure, which should end the process so
+        recovery can run. The exchange owns the store and closes it if
+        construction fails.
         """
         self._store = Store.memory() if store is None else store
         try:
-            engine, ledger, recovered = self._recover(instrument, allocations, funding)
+            engines, ledger, recovered = self._recover(
+                instruments, allocations, funding
+            )
         except BaseException:
             self._store.close()
             raise
@@ -152,78 +182,113 @@ class Exchange:
         self._subscribers: set[Subscription] = set()
         self._cursor_key = uuid4().bytes
         self._lock = asyncio.Lock()
-        self._news = NewsRules(instrument_ids={instrument.instrument_id})
+        self._news = NewsRules(instrument_ids=set(self.markets))
         self._news_count = recovered.news
         self._failed = False
         self._on_store_failure = on_store_failure
-        self._state = _State(engine, ledger, {}, recovered.commit_id)
-        self._candles = CandleSeries()
-        latest = self._store.latest_trade()
-        if latest is not None:
-            for trade in self._store.trades_since(
-                CandleSeries.window_start(latest.executed_at)
-            ):
-                self._candles.add(trade)
+        self._state = _State(
+            engines, ledger, {}, recovered.commit_id, recovered.executions
+        )
+        self._channels = frozenset(
+            {"orders", "fills", "news"}
+            | {f"{kind}:{i}" for i in self.markets for kind in ("book", "trades")}
+        )
+        self._candles: dict[str, CandleSeries] = {}
+        for instrument_id in self.markets:
+            candles = self._candles[instrument_id] = CandleSeries()
+            latest = self._store.latest_trade(instrument_id)
+            if latest is not None:
+                for trade in self._store.trades_since(
+                    instrument_id, CandleSeries.window_start(latest.executed_at)
+                ):
+                    candles.add(trade)
         # Accounts appear only at startup, so their directory is fixed here.
         self._directory = {
             account: (policy, created_at)
-            for account, (_, _, policy, created_at) in sorted(
-                recovered.accounts.items()
-            )
+            for account, (_, policy, created_at) in sorted(recovered.accounts.items())
         }
 
     def _recover(
         self,
-        instrument: Instrument,
-        allocations: Mapping[str, tuple[Decimal, Decimal]],
+        instruments: Sequence[Instrument],
+        allocations: Mapping[str, Mapping[str, Decimal]],
         funding: Mapping[str, Funding] | None,
-    ) -> tuple[MatchingEngine, Ledger, Recovered]:
+    ) -> tuple[dict[str, MatchingEngine], Ledger, Recovered]:
         """Validate configuration, apply it to the store and rebuild memory."""
-        self.amounts = Amounts(instrument)
+        self.instruments = tuple(instruments)
+        if not self.instruments or len(
+            {i.instrument_id for i in self.instruments}
+        ) != len(self.instruments):
+            raise OrderRejected("instruments must be one or more distinct instruments")
+        #: Each asset's integer unit in the ledger.
+        self.units = asset_units(self.instruments)
+        #: Each instrument's amounts, converting into those units.
+        self.markets = {
+            i.instrument_id: Amounts(
+                i, self.units[i.base_asset], self.units[i.quote_asset]
+            )
+            for i in self.instruments
+        }
         values = {}
-        for account, (cash, asset) in allocations.items():
+        for account, balances in allocations.items():
             if not isinstance(account, str) or not account:
                 raise OrderRejected("account ID must be a nonempty string")
-            values[account] = (
-                self.amounts.allocation(cash, cash=True),
-                self.amounts.allocation(asset, cash=False),
-            )
+            if not isinstance(balances, Mapping) or not set(balances) <= set(
+                self.units
+            ):
+                raise OrderRejected("allocations must name assets of the instruments")
+            values[account] = {
+                asset: decimal(allocation(amount, self.units[asset]), self.units[asset])
+                for asset, amount in balances.items()
+            }
         funding = dict(funding or {})
         if not set(funding) <= set(values) or any(
             not isinstance(policy, Funding) for policy in funding.values()
         ):
             raise OrderRejected("funding must assign a Funding to allocated accounts")
         recovered = self._store.adopt(
-            instrument,
+            self.instruments,
             {
-                account: (cash, asset, funding.get(account, Funding.FUNDED))
-                for account, (cash, asset) in values.items()
+                account: (balances, funding.get(account, Funding.FUNDED))
+                for account, balances in values.items()
             },
         )
         try:
-            engine = MatchingEngine(
-                instrument=instrument,
-                open_orders=recovered.open_orders,
-                sequence=recovered.commit_id,
-                executions=recovered.trades,
-            )
+            if any(o.instrument_id not in self.markets for o in recovered.open_orders):
+                raise ValueError("an open order's instrument is not configured")
+            engines = {
+                i.instrument_id: MatchingEngine(
+                    instrument=i,
+                    open_orders=[
+                        o
+                        for o in recovered.open_orders
+                        if o.instrument_id == i.instrument_id
+                    ],
+                    sequence=recovered.commit_id,
+                    executions=recovered.trades.get(i.instrument_id, 0),
+                )
+                for i in self.instruments
+            }
             ledger = Ledger(
                 {
-                    account: (cash, asset)
-                    for account, (cash, asset, *_) in recovered.accounts.items()
+                    account: {
+                        asset: units(amount, self.units[asset])
+                        for asset, amount in balances.items()
+                    }
+                    for account, (balances, _, _) in recovered.accounts.items()
                 },
                 frozenset(
                     account
-                    for account, (_, _, policy, _) in recovered.accounts.items()
+                    for account, (_, policy, _) in recovered.accounts.items()
                     if policy == Funding.UNLIMITED
                 ),
             )
             # Holds are derived from open orders; this also rejects a store
             # whose balances cannot support its resting orders.
-            ledger.reconcile(engine.list_open_orders(), self.amounts)
+            ledger.reconcile(recovered.open_orders, self.markets)
         except (ValueError, ArithmeticError, RuntimeError, KeyError) as error:
             raise StoreError("The exchange store is inconsistent") from error
-        return engine, ledger, recovered
+        return engines, ledger, recovered
 
     @classmethod
     def from_config(
@@ -234,10 +299,10 @@ class Exchange:
         on_store_failure: Callable[[], None] | None = None,
     ) -> Exchange:
         """Load configuration, then recover the store in state_dir."""
-        instrument, allocations, funding = load_config(path)
+        instruments, allocations, funding = load_config(path)
         try:
             return cls(
-                instrument=instrument,
+                instruments=instruments,
                 allocations=allocations,
                 funding=funding,
                 store=Store.open(state_dir),
@@ -317,6 +382,12 @@ class Exchange:
             except ValueError, TypeError, AttributeError:
                 raise TradingError("invalid_client_id") from None
 
+    def _market(self, instrument_id: str) -> Amounts:
+        market = self.markets.get(instrument_id)
+        if market is None:
+            raise TradingError("invalid_instrument")
+        return market
+
     def _owned(self, account: str, order_id: str) -> OrderSnapshot:
         if order_id.startswith("client:"):
             order = self._store.client_order(account, order_id[7:])
@@ -331,10 +402,9 @@ class Exchange:
     ) -> Acceptance:
         async with self._locked():
             account = self._account(identity, Permission.TRADE)
-            if order.instrument_id != self.amounts.instrument.instrument_id:
-                raise TradingError("invalid_instrument")
+            market = self._market(order.instrument_id)
             self._client_id(order.client_order_id)
-            ticks, lots = self.amounts.order(
+            ticks, lots = market.order(
                 side=order.side, price=order.price, quantity=order.quantity
             )
             if (
@@ -342,8 +412,8 @@ class Exchange:
                 and self._store.client_order(account, order.client_order_id) is not None
             ):
                 raise TradingError("duplicate_client_id", 409)
-            candidate = _Candidate.of(self._state)
-            candidate.ledger.reserve(account, order.side, ticks, lots)
+            candidate = _Candidate.of(self._state, order.instrument_id)
+            candidate.ledger.reserve(account, market, order.side, ticks, lots)
             result = candidate.engine.submit(
                 account_id=account,
                 side=order.side,
@@ -351,6 +421,7 @@ class Exchange:
                 quantity=order.quantity,
                 client_order_id=order.client_order_id,
                 time_in_force=order.time_in_force,
+                first_execution_id=self._state.executions + 1,
             )
             candidate.executions = result.executions
             candidate.new_order_id = result.order.order_id
@@ -361,7 +432,7 @@ class Exchange:
             for execution in result.executions:
                 maker = candidate.orders[execution.maker_order_id]
                 taker = candidate.orders[execution.taker_order_id]
-                candidate.ledger.settle(execution, maker, taker, self.amounts)
+                candidate.ledger.settle(execution, maker, taker, market)
                 for snapshot, liquidity in (
                     (maker, Liquidity.MAKER),
                     (taker, Liquidity.TAKER),
@@ -379,9 +450,7 @@ class Exchange:
                         candidate.sequence,
                     )
                     candidate.fills.setdefault(snapshot.account_id, []).append(fill)
-            candidate.ledger.reconcile(
-                candidate.engine.list_open_orders(), self.amounts
-            )
+            candidate.ledger.reconcile(candidate.open_orders(), self.markets)
             receipt = Acceptance(
                 result.order.order_id,
                 order.client_order_id,
@@ -394,7 +463,7 @@ class Exchange:
     def _prepare_observations(
         self, candidate: _Candidate
     ) -> tuple[tuple[str, str, tuple[str, ...]], ...]:
-        old, new = candidate.base.engine, candidate.engine
+        old, new = candidate.base.engines[candidate.instrument_id], candidate.engine
         # Only price levels of orders this command changed can differ.
         touched: dict[str, set[Decimal]] = {"buy": set(), "sell": set()}
         for snapshot in candidate.orders.values():
@@ -407,11 +476,15 @@ class Exchange:
                 if before != after:
                     changes.append({"side": side, "price": price, "quantity": after})
         payloads = []
+        book, trades = (
+            f"book:{candidate.instrument_id}",
+            f"trades:{candidate.instrument_id}",
+        )
         if changes:
-            payloads.append(("book", "", changes))
+            payloads.append((book, "", changes))
         if candidate.executions:
             payloads.append(
-                ("trades", "", tuple(_trade(e) for e in candidate.executions))
+                (trades, "", tuple(_trade(e) for e in candidate.executions))
             )
         changed: dict[str, list[OrderSnapshot]] = {}
         for snapshot in candidate.orders.values():
@@ -448,15 +521,19 @@ class Exchange:
         # Durable before memory, memory before delivery: nothing awaits between
         # them, so no observation or response describes an unwritten commit.
         trades = tuple(_trade(e) for e in candidate.executions)
+        before = candidate.base.engines[candidate.instrument_id].count_executions()
         self._durably(
             lambda: self._store.commit(
                 commit_id=candidate.sequence,
                 new_order_id=candidate.new_order_id,
                 orders=candidate.orders.values(),
                 fills=candidate.fills,
-                trades=trades,
+                trades=tuple(enumerate(trades, before + 1)),
                 balances={
-                    account: candidate.ledger.total[account]
+                    account: {
+                        asset: decimal(amount, self.units[asset])
+                        for asset, amount in candidate.ledger.total[account].items()
+                    }
                     for account in candidate.fills
                 },
                 at=time.time(),
@@ -464,7 +541,7 @@ class Exchange:
         )
         self._state.apply(candidate)
         for trade in trades:
-            self._candles.add(trade)
+            self._candles[candidate.instrument_id].add(trade)
         self._deliver(bundles)
 
     def _deliver(self, bundles: tuple[tuple[str, str, tuple[str, ...]], ...]) -> None:
@@ -483,7 +560,7 @@ class Exchange:
         self, *, channels: frozenset[str], identity: AuthenticatedIdentity | None = None
     ) -> Subscription:
         async with self._locked():
-            if not channels or not channels <= _CHANNELS:
+            if not channels or not channels <= self._channels:
                 raise TradingError("invalid_channels")
             account = None
             if channels & {"orders", "fills"}:
@@ -501,18 +578,21 @@ class Exchange:
                     payload={"channels": baselines},
                 )
             )
-            if "book" in channels:
-                book = self._state.engine.get_order_book()
+            for channel in sorted(channels):
+                if not channel.startswith("book:"):
+                    continue
+                book = self._state.engines[channel.removeprefix("book:")]
+                snapshot = book.get_order_book()
                 for kind, payload in (
                     ("snapshot_start", {}),
-                    ("snapshot", {"bids": book.bids, "asks": book.asks}),
+                    ("snapshot", {"bids": snapshot.bids, "asks": snapshot.asks}),
                     ("snapshot_end", {}),
                 ):
                     initial.extend(
                         frames(
                             process_id=self.process_id,
-                            channel="book",
-                            sequence=baselines["book"],
+                            channel=channel,
+                            sequence=baselines[channel],
                             commit_id=self._state.sequence,
                             kind=kind,
                             payload=payload,
@@ -564,7 +644,7 @@ class Exchange:
             order = self._owned(account, order_id)
             if order.status in (OrderStatus.FILLED, OrderStatus.CANCELLED):
                 raise TradingError("order_finished", 409)
-            candidate = _Candidate.of(self._state)
+            candidate = _Candidate.of(self._state, order.instrument_id)
             try:
                 result = candidate.engine.cancel(order_id=order.order_id)
             except OrderNotFound:
@@ -574,27 +654,22 @@ class Exchange:
             candidate.orders[order.order_id] = replace(
                 result.order, commit_version=candidate.sequence
             )
-            candidate.ledger.reconcile(
-                candidate.engine.list_open_orders(), self.amounts
-            )
+            candidate.ledger.reconcile(candidate.open_orders(), self.markets)
             receipt = Cancellation(order.order_id, self.process_id, candidate.sequence)
             self._commit(candidate)
             return receipt
 
     def _balances(self, account: str) -> tuple[Balance, ...]:
-        cash, asset = self._state.ledger.total[account]
-        held_cash, held_asset = self._state.ledger.held[account]
-        return (
+        """Every asset of the instruments, in name order."""
+        total = self._state.ledger.total[account]
+        held = self._state.ledger.held[account]
+        return tuple(
             Balance(
-                self.amounts.instrument.quote_asset,
-                decimal(cash - held_cash, self.amounts.cash_increment),
-                decimal(held_cash, self.amounts.cash_increment),
-            ),
-            Balance(
-                self.amounts.instrument.base_asset,
-                decimal(asset - held_asset, self.amounts.instrument.quantity_increment),
-                decimal(held_asset, self.amounts.instrument.quantity_increment),
-            ),
+                asset,
+                decimal(total.get(asset, 0) - held.get(asset, 0), unit),
+                decimal(held.get(asset, 0), unit),
+            )
+            for asset, unit in sorted(self.units.items())
         )
 
     def _baselines(self, account: str) -> tuple[tuple[str, int], ...]:
@@ -772,30 +847,37 @@ class Exchange:
                     account,
                     policy,
                     created_at,
-                    decimal(total[account][0], self.amounts.cash_increment),
-                    decimal(
-                        total[account][1], self.amounts.instrument.quantity_increment
-                    ),
+                    {
+                        asset: decimal(total[account].get(asset, 0), unit)
+                        for asset, unit in sorted(self.units.items())
+                    },
                     fills[account],
                 )
                 for account, (policy, created_at) in self._directory.items()
             )
 
     async def list_instruments(self) -> tuple[Instrument, ...]:
-        return (self.amounts.instrument,)
+        return self.instruments
 
-    async def get_order_book(self) -> OrderBookSnapshot:
-        """Return the aggregated book; its sequence is the commit it describes."""
+    async def get_order_book(self, *, instrument_id: str) -> OrderBookSnapshot:
+        """Return one book; its sequence is the commit it describes."""
         async with self._locked():
-            book = self._state.engine.get_order_book()
+            self._market(instrument_id)
+            book = self._state.engines[instrument_id].get_order_book()
             return replace(book, sequence=self._state.sequence)
 
-    async def list_trades(self, *, limit: int = 100, cursor: str | None = None) -> dict:
+    async def list_trades(
+        self, *, instrument_id: str, limit: int = 100, cursor: str | None = None
+    ) -> dict:
+        """One instrument's trades, newest first."""
         async with self._locked():
+            self._market(instrument_id)
             return self._page(
-                count=self._state.engine.count_executions(),
-                fetch=self._store.trades_between,
-                scope="trades:newest",
+                count=self._state.engines[instrument_id].count_executions(),
+                fetch=lambda start, stop: self._store.trades_between(
+                    instrument_id, start, stop
+                ),
+                scope=f"trades:{instrument_id}:newest",
                 limit=limit,
                 cursor=cursor,
                 newest_first=True,
@@ -804,14 +886,16 @@ class Exchange:
     async def get_candles(
         self,
         *,
+        instrument_id: str,
         granularity: int = GRANULARITY_SECONDS,
         start: datetime | None = None,
         end: datetime | None = None,
     ) -> dict:
-        """Recent candles and the last trade they include, at one commit.
+        """One instrument's recent candles and the last trade they include, at
+        one commit.
 
-        Live trades with a greater ID extend them exactly; older history is
-        available from /trades.
+        Live trades of the instrument with a greater ID extend them exactly;
+        older history is available from /trades.
         """
         if granularity != GRANULARITY_SECONDS:
             raise TradingError("unsupported_granularity")
@@ -820,12 +904,15 @@ class Exchange:
         ) or (start is not None and end is not None and start >= end):
             raise TradingError("invalid_request")
         async with self._locked():
-            candles: tuple[Candle, ...] = self._candles.candles(start=start, end=end)
+            self._market(instrument_id)
+            series = self._candles[instrument_id]
+            candles: tuple[Candle, ...] = series.candles(start=start, end=end)
             return {
                 "process_id": self.process_id,
                 "commit_id": self._state.sequence,
+                "instrument_id": instrument_id,
                 "granularity": granularity,
-                "through_trade_id": self._candles.through_trade_id,
+                "through_trade_id": series.through_trade_id,
                 "data": candles,
             }
 
@@ -885,9 +972,6 @@ class Exchange:
                     if instrument_id in item.instrument_ids
                 )
             return page
-
-
-_CHANNELS = frozenset({"book", "trades", "orders", "fills", "news"})
 
 
 def _trade(execution: Execution) -> Trade:

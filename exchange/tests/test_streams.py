@@ -36,8 +36,11 @@ def identity(account="alice", grants=tuple(Permission)):
 @pytest.fixture
 def exchange():
     return Exchange(
-        instrument=Instrument("ABC-USD", "ABC", "USD", D("0.01"), D("0.1")),
-        allocations={"alice": (D(1000), D(3)), "bob": (D(0), D(10))},
+        instruments=(Instrument("ABC-USD", "ABC", "USD", D("0.01"), D("0.1")),),
+        allocations={
+            "alice": {"USD": D(1000), "ABC": D(3)},
+            "bob": {"USD": D(0), "ABC": D(10)},
+        },
     )
 
 
@@ -79,7 +82,7 @@ def subscribe(socket, channels, token=None):
     control = socket.receive_json()
     assert control["type"] == "subscribed"
     book = []
-    if "book" in channels:
+    if "book:ABC-USD" in channels:
         book = [socket.receive_json() for _ in range(3)]
         assert [m["type"] for m in book] == [
             "snapshot_start",
@@ -93,12 +96,17 @@ def test_websocket_events_describe_settled_trade(api):
     sell = post(api, "sell", "bob").json()
     with api.websocket_connect("/ws") as socket:
         control, initial = subscribe(
-            socket, ["book", "trades", "orders", "fills"], "alice"
+            socket, ["book:ABC-USD", "trades:ABC-USD", "orders", "fills"], "alice"
         )
         assert initial[1]["payload"]["asks"] == [{"price": "100.00", "quantity": "2.0"}]
         buy = post(api).json()
         messages = [socket.receive_json() for _ in range(4)]
-        assert [m["channel"] for m in messages] == ["book", "trades", "orders", "fills"]
+        assert [m["channel"] for m in messages] == [
+            "book:ABC-USD",
+            "trades:ABC-USD",
+            "orders",
+            "fills",
+        ]
         assert messages[0]["payload"] == [
             {"side": "sell", "price": "100.00", "quantity": "0.0"}
         ]
@@ -138,7 +146,11 @@ def test_websocket_events_describe_settled_trade(api):
             "insufficient_scope",
         ),
         (
-            {"type": "subscribe", "channels": ["book"], "token": "unknown-secret"},
+            {
+                "type": "subscribe",
+                "channels": ["book:ABC-USD"],
+                "token": "unknown-secret",
+            },
             4401,
             "invalid_token",
         ),
@@ -157,9 +169,9 @@ def test_websocket_events_describe_settled_trade(api):
             1008,
             "",
         ),
-        ({"type": "order", "channels": ["book"]}, 1008, ""),
+        ({"type": "order", "channels": ["book:ABC-USD"]}, 1008, ""),
         ({"type": "subscribe", "channels": []}, 1008, ""),
-        ({"type": "subscribe", "channels": ["book", "book"]}, 1008, ""),
+        ({"type": "subscribe", "channels": ["book:ABC-USD", "book:ABC-USD"]}, 1008, ""),
     ],
 )
 def test_bad_subscriptions_close_without_secret_echo(
@@ -181,7 +193,7 @@ def test_no_url_tokens_resubscription_or_websocket_trading(api):
             socket.receive_json()
         assert error.value.code == 1008
     with api.websocket_connect("/ws") as socket:
-        subscribe(socket, ["trades"])
+        subscribe(socket, ["trades:ABC-USD"])
         socket.send_json({"type": "submit", "side": "buy"})
         with pytest.raises(WebSocketDisconnect) as error:
             socket.receive_json()
@@ -216,12 +228,12 @@ def test_slow_subscriber_closes_without_undoing_trade(api, monkeypatch):
     monkeypatch.setattr(Exchange, "subscribe", bounded)
     monkeypatch.setattr(WebSocket, "send_text", send_text)
     with api.websocket_connect("/ws") as socket:
-        subscribe(socket, ["book"])
+        subscribe(socket, ["book:ABC-USD"])
         assert post(api).status_code == 201
         with pytest.raises(WebSocketDisconnect) as error:
             socket.receive_json()
         assert error.value.code == 1013
-    assert len(api.get("/book").json()["data"]["bids"]) == 1
+    assert len(api.get("/book?instrument_id=ABC-USD").json()["data"]["bids"]) == 1
 
 
 @pytest.mark.anyio
@@ -229,8 +241,8 @@ async def test_concurrent_subscription_never_misses_book_change(exchange):
     # Hold the same gate, then enqueue subscription and command in both orders.
     for subscribe_first in (True, False):
         ex = Exchange(
-            instrument=exchange.amounts.instrument,
-            allocations={"alice": (D(1000), D(0))},
+            instruments=exchange.instruments,
+            allocations={"alice": {"USD": D(1000), "ABC": D(0)}},
         )
         await ex._lock.acquire()
 
@@ -240,7 +252,10 @@ async def test_concurrent_subscription_never_misses_book_change(exchange):
                 order=LimitOrder("ABC-USD", OrderSide.BUY, D(100), D(2)),
             )
 
-        operations = [lambda ex=ex: ex.subscribe(channels=frozenset({"book"})), command]
+        operations = [
+            lambda ex=ex: ex.subscribe(channels=frozenset({"book:ABC-USD"})),
+            command,
+        ]
         if not subscribe_first:
             operations.reverse()
         tasks = [asyncio.create_task(operation()) for operation in operations]
@@ -270,7 +285,7 @@ async def test_private_isolation_prevention_and_healthy_consumer(exchange):
     bob = await exchange.subscribe(
         channels=frozenset({"orders", "fills"}), identity=identity("bob")
     )
-    slow = await exchange.subscribe(channels=frozenset({"book"}))
+    slow = await exchange.subscribe(channels=frozenset({"book:ABC-USD"}))
     slow.offer(("backlog",))
     slow.max_bytes = 0
     await exchange.submit_order(
@@ -285,7 +300,7 @@ async def test_private_isolation_prevention_and_healthy_consumer(exchange):
     assert {o["prevented_quantity"] for o in update["payload"]} == {"3.0"}
     assert len(update["payload"]) == 2
     assert alice.queue.empty() and bob.queue.empty()
-    assert not (await exchange.list_trades())["data"]
+    assert not (await exchange.list_trades(instrument_id="ABC-USD"))["data"]
     snapshot = await exchange.get_account_snapshot(identity=identity())
     assert dict(snapshot.channel_baselines) == {"orders": 2, "fills": 0}
     assert next(
@@ -317,13 +332,15 @@ async def test_encoding_failure_before_commit_publishes_nothing(exchange, monkey
 
 def test_reconnect_and_rest_reconciliation(api):
     with api.websocket_connect("/ws") as socket:
-        subscribe(socket, ["book", "orders", "fills"], "alice")
+        subscribe(socket, ["book:ABC-USD", "orders", "fills"], "alice")
         first = post(api).json()
-        assert socket.receive_json()["channel"] == "book"
+        assert socket.receive_json()["channel"] == "book:ABC-USD"
         assert socket.receive_json()["channel"] == "orders"
     post(api, "sell", "bob")
     with api.websocket_connect("/ws") as socket:
-        control, snapshot = subscribe(socket, ["book", "orders", "fills"], "alice")
+        control, snapshot = subscribe(
+            socket, ["book:ABC-USD", "orders", "fills"], "alice"
+        )
         assert snapshot[1]["payload"] == {"bids": [], "asks": []}
         account = api.get(
             "/account/snapshot", headers={"Authorization": "Bearer alice"}
@@ -346,7 +363,7 @@ def test_fragmented_bundles_reassemble_with_one_sequence():
     payload = [{"price": str(i), "quantity": "1"} for i in range(1000)]
     messages = observations.frames(
         process_id="process",
-        channel="book",
+        channel="book:ABC-USD",
         sequence=4,
         commit_id=7,
         kind="update",
@@ -364,7 +381,7 @@ def test_fragmented_bundles_reassemble_with_one_sequence():
 def test_heartbeat_and_subscription_timeout(api, monkeypatch):
     monkeypatch.setattr(observations, "HEARTBEAT_SECONDS", 0.01)
     with api.websocket_connect("/ws") as socket:
-        subscribe(socket, ["trades"])
+        subscribe(socket, ["trades:ABC-USD"])
         assert socket.receive_json()["type"] == "heartbeat"
     monkeypatch.setattr(observations, "SUBSCRIBE_TIMEOUT", 0.01)
     with api.websocket_connect("/ws") as socket:
@@ -382,18 +399,19 @@ async def test_new_process_invalidates_cursors_and_stream_baselines(exchange):
         )
     page = await exchange.list_orders(identity=identity(), limit=1)
     fresh = Exchange(
-        instrument=exchange.amounts.instrument, allocations={"alice": (D(1000), D(3))}
+        instruments=exchange.instruments,
+        allocations={"alice": {"USD": D(1000), "ABC": D(3)}},
     )
     from virtual_exchange.exchange.service import TradingError
 
     with pytest.raises(TradingError):
         await fresh.list_orders(identity=identity(), cursor=page["next_cursor"])
     subscription = await fresh.subscribe(
-        channels=frozenset({"book", "orders"}), identity=identity()
+        channels=frozenset({"book:ABC-USD", "orders"}), identity=identity()
     )
     control = json.loads(subscription.initial[0])
     assert control["process_id"] != exchange.process_id
-    assert control["payload"]["channels"] == {"book": 0, "orders": 0}
+    assert control["payload"]["channels"] == {"book:ABC-USD": 0, "orders": 0}
 
 
 def test_send_timeout_and_disconnect_cleanup(api, exchange, monkeypatch):
@@ -407,7 +425,7 @@ def test_send_timeout_and_disconnect_cleanup(api, exchange, monkeypatch):
     monkeypatch.setattr(WebSocket, "send_text", slow_send)
     monkeypatch.setattr(observations, "SEND_TIMEOUT", 0.001)
     with api.websocket_connect("/ws") as socket:
-        socket.send_json({"type": "subscribe", "channels": ["book"]})
+        socket.send_json({"type": "subscribe", "channels": ["book:ABC-USD"]})
         with pytest.raises(WebSocketDisconnect) as error:
             socket.receive_json()
         assert error.value.code == 1013
@@ -422,7 +440,7 @@ async def test_multi_fill_bundles_preserve_execution_order(exchange):
             order=LimitOrder("ABC-USD", OrderSide.SELL, D(price), D(size)),
         )
     sub = await exchange.subscribe(
-        channels=frozenset({"trades", "fills"}), identity=identity()
+        channels=frozenset({"trades:ABC-USD", "fills"}), identity=identity()
     )
     await exchange.submit_order(
         identity=identity(), order=LimitOrder("ABC-USD", OrderSide.BUY, D(100), D(10))
@@ -474,14 +492,14 @@ async def test_caught_up_subscriber_accepts_oversized_bundle_backlog_does_not():
     payload = [{"price": str(i), "quantity": "1"} for i in range(1000)]
     messages = observations.frames(
         process_id="process",
-        channel="book",
+        channel="book:ABC-USD",
         sequence=1,
         commit_id=1,
         kind="update",
         payload=payload,
         max_bytes=1024,
     )
-    caught_up = observations.Subscription(frozenset({"book"}), None, ())
+    caught_up = observations.Subscription(frozenset({"book:ABC-USD"}), None, ())
     caught_up.max_bytes = caught_up.max_messages = 1
     caught_up.offer(messages)
     assert not caught_up.failed.is_set()
