@@ -1,22 +1,42 @@
 [project]
 name = "data"
 version = "0.1.0"
-description = "Add your description here"
+description = "Hyperliquid market data into Redis streams, for bots that follow it"
 readme = "README.md"
 authors = [
-    { name = "vinogradowvw", email = "vinogradov.gr.s@gmail.com" }
+    { name = "Grigorii Vinogradov", email = "vinogradov.gr.s@gmail.com" }
 ]
-requires-python = ">=3.13"
+requires-python = ">=3.15.2,<3.16"
 dependencies = [
-    "cryptohftdata>=0.8.1",
     "msgspec>=0.22.0",
-    "redis>=8.1.0",
-    "websockets>=17.4",
+    "redis>=6,<8",
+    "websockets>=15,<20",
 ]
 
 [project.scripts]
-data = "data:main"
+data = "data.main:main"
+
+[dependency-groups]
+dev = [
+    "fakeredis>=2.30,<3",
+    "pytest>=9.2.0,<10",
+    "ruff>=0.17.4,<1",
+]
 
 [build-system]
-requires = ["uv_build>=0.13.7,<0.14.0"]
+requires = ["uv_build>=0.13.9,<0.14.0"]
 build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--import-mode=importlib"]
+
+[tool.ruff]
+target-version = "py315"
+line-length = 88
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP", "B", "TID252"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
