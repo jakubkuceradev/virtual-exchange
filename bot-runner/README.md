@@ -148,12 +148,14 @@ stopped. Settings: `REDIS_URL` (an ACL user allowed to read and write the
 engine's command stream) and `REDIS_PASSWORD_FILE`.
 
 `fleet/operators.toml` runs 15 market makers (`fleet/strategies/market_maker.py`:
-levels around the followed mid or microprice, inventory skew, position cap,
-requote on a move or age) and 15 directional takers (`fleet/strategies/taker.py`:
+levels around the followed mid or microprice, the first `half_spread_bps` or
+`half_spread_ticks` away, inventory skew, position cap, requote on a move or
+age) and 15 directional takers (`fleet/strategies/taker.py`:
 momentum or mean reversion on fast/slow averages of the followed mid,
 immediate-or-cancel orders through the followed best price, position cap,
 cooldown), each on its own unlimited-funding account (`mm-01`..`mm-15`,
-`tk-01`..`tk-15`) on the BTC-SIM exchange. Both trade only while following
+`tk-01`..`tk-15`) on QCX-EUR (the file's `instrument_id`; a bot entry may
+name another). Both trade only while following
 Hyperliquid; on the exchange's own book the makers leave their quotes and the
 takers pause.
 

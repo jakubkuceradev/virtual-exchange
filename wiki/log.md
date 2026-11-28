@@ -1,5 +1,9 @@
 # Wiki Update Log
 
+## 2026-11-29
+
+* **Tick-tight operator quotes**: The fleet maker takes `half_spread_ticks` as an alternative to `half_spread_bps`; with 1 it quotes a 1-2 tick spread. `mm-10` and `mm-13` quote 1 tick and `mm-04` 2 ticks from fair, requoting on a 0.5 bps move, so QCX-EUR's best spread falls from ~2 bps (~100 ticks) to 1-2 ticks.
+
 ## 2026-11-28
 
 * **Bot runner on several instruments**: A session subscribes to its instrument's `book:<id>`/`trades:<id>` channels and keeps only the account's orders and fills on that instrument (also in the account snapshot), so a bot never cancels its owner's orders on another market. The fleet file names the operator fleet's market (`instrument_id = "QCX-EUR"`) and the launcher sends it.
