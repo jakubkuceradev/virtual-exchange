@@ -17,6 +17,10 @@
 * **Inter-service communication**: Decided the exchange is isolated and reachable only through its REST/WebSocket API, used by browsers, backend and bots alike; other services (backend, engines) communicate through Redis.
 * **Bot session grants**: Decided platform-run bots never use their owner's token. The backend obtains a signed bot grant from the exchange and sends it via Redis; the engine redeems it with its own credential for a session token. Revocation across restarts, grant renewal, key rotation and run-tagged orders remain open.
 
+## 2026-11-22
+
+* **Hyperliquid order book source**: Recorded observed channel facts. `l2Book` sends 20 levels every ~10 s; with `fast` it sends 5 levels every ~0.5 s. `l2` sends 20-level diffs every ~0.5 s with absolute sizes and no order counts. Neither channel has per-order events. Decided to build the book from `l2`, check it against `l2Book` snapshots with resync on mismatch, and publish the full rebuilt 20-level book on every update. Reconnection and consumers remain open.
+
 ## 2026-11-07
 
 * **Deployment target**: Planned GHCR-published ARM64 images (exchange, website with same-origin API/WebSocket forwarding, website backend) run by Compose on the shared VM behind Caddy and Cloudflare. `main` pushes publish `:main`; manual runs publish branch tags for test deploys. VM pulls stay manual.
