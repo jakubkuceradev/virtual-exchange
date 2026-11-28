@@ -19,7 +19,7 @@ from pathlib import Path
 
 FILENAME = "website.sqlite3"
 LOCK_FILENAME = "website.lock"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _MICROSECOND = timedelta(microseconds=1)
 
@@ -54,6 +54,22 @@ CREATE TABLE series (
     value TEXT NOT NULL,
     PRIMARY KEY (account_id, at)
 ) WITHOUT ROWID;
+CREATE TABLE bots (
+    id INTEGER PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    script_path TEXT NOT NULL,      -- relative to the state directory
+    script_sha256 TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    desired TEXT NOT NULL DEFAULT 'stopped'  -- what the user asked for
+        CHECK (desired IN ('running', 'stopped')),
+    status TEXT CHECK (status IN ('starting', 'running', 'failed', 'stopped', 'stopping')),  -- the fact state
+    status_reason TEXT,
+    status_at INTEGER,
+    UNIQUE (account_id, name)
+);
+CREATE UNIQUE INDEX bots_one_running_per_account
+    ON bots (account_id) WHERE desired = 'running';
 CREATE INDEX series_at ON series (at);
 PRAGMA user_version = {SCHEMA_VERSION};
 COMMIT;
