@@ -78,7 +78,7 @@ def run_session(args: argparse.Namespace) -> None:
 
 def run_engine(args: argparse.Namespace) -> None:
     config = EngineConfig.from_env()
-    redis = Redis.from_url(config.redis_url)
+    redis = Redis.from_url(config.redis_url, password=config.redis_password())
     Engine(
         config,
         RedisCommands(redis, config.stream_key),

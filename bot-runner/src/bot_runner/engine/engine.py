@@ -47,6 +47,8 @@ from bot_runner.transport.stream import StreamRejected
 #: Longer than a session's own cancel-on-exit timeout (10 s).
 STOP_TIMEOUT = 15.0
 REPORT_FLUSH_TIMEOUT = 5.0
+#: Seconds between heartbeat-file touches; health checks allow a few misses.
+HEARTBEAT_INTERVAL = 5.0
 
 type Credentials = Callable[[StartBot], CredentialProvider]
 
@@ -108,6 +110,7 @@ class Engine:
 
     async def run_async(self) -> None:
         publisher = asyncio.create_task(self._publish_reports())
+        heartbeat = asyncio.create_task(self._heartbeat())
         try:
             executor = asyncio.create_task(self._serve())
             stopped = asyncio.create_task(self._stop.wait())
@@ -126,7 +129,20 @@ class Engine:
                     "%d status reports not delivered", self._reports.qsize()
                 )
             publisher.cancel()
-            await asyncio.gather(publisher, return_exceptions=True)
+            heartbeat.cancel()
+            await asyncio.gather(publisher, heartbeat, return_exceptions=True)
+
+    async def _heartbeat(self) -> None:
+        """Touch the heartbeat file while the event loop is responsive."""
+        path = self.config.heartbeat_file
+        if path is None:
+            return
+        while True:
+            try:
+                path.touch()
+            except OSError as error:
+                self.logger.warning("cannot touch the heartbeat file: %s", error)
+            await asyncio.sleep(HEARTBEAT_INTERVAL)
 
     # ---- Status ----------------------------------------------------------
 

@@ -340,3 +340,35 @@ def test_redis_source_reads_the_backlog_then_follows(caplog):
     with caplog.at_level(logging.ERROR, "bot_runner.engine.commands"):
         asyncio.run(scenario())
     assert "skipping stream entry" in caplog.text
+
+
+# ---- Deployment settings -------------------------------------------------------
+
+
+def test_redis_password_comes_from_a_file(tmp_path):
+    secret = tmp_path / "redis-password"
+    secret.write_text("s3cret\n")
+    config = EngineConfig(
+        "http://x", "redis://engine@redis", redis_password_file=secret
+    )
+    assert config.redis_password() == "s3cret"
+    assert EngineConfig("http://x", "redis://x").redis_password() is None
+    assert "s3cret" not in repr(config)
+    secret.write_text("\n")
+    with pytest.raises(ValueError, match="empty"):
+        config.redis_password()
+    with pytest.raises(ValueError, match="cannot read"):
+        EngineConfig(
+            "http://x", "redis://x", redis_password_file=tmp_path / "missing"
+        ).redis_password()
+
+
+def test_the_engine_touches_its_heartbeat_file_while_running(tmp_path):
+    alive = tmp_path / "alive"
+    config = EngineConfig("http://x", "redis://x", heartbeat_file=alive)
+    engine = Engine(config, Commands(), credentials=lambda command: StaticToken("t"))
+
+    async def scenario():
+        await until(alive.exists)
+
+    asyncio.run(with_engine(engine, scenario))

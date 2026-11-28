@@ -76,7 +76,8 @@ only installed packages, not other files next to it.
 ## Running the engine
 
 ```sh
-EXCHANGE_URL=http://exchange:8000 REDIS_URL=redis://redis:6379/0 \
+EXCHANGE_URL=http://exchange:8000 REDIS_URL=redis://engine-default@redis:6379/0 \
+REDIS_PASSWORD_FILE=/run/secrets/redis-engine-password \
 BOT_TOKENS_DIR=/private/tokens uv run bot-runner engine
 ```
 
@@ -119,10 +120,16 @@ retried, so a Redis outage never holds up a bot.
 
 | Variable | Meaning |
 | --- | --- |
-| `REDIS_URL` | Redis connection URL |
+| `REDIS_URL` | Redis URL naming the engine's ACL user, e.g. `redis://engine-default@redis:6379/0`; no password in it |
+| `REDIS_PASSWORD_FILE` | File holding that user's Redis password |
 | `BOT_TOKENS_DIR` | Directory with one token file per account ID |
 | `ENGINE_ID` | Optional; selects the command stream |
 | `CALLBACK_TIMEOUT` | Optional; seconds a strategy may take per callback (default 1) |
+| `ENGINE_HEARTBEAT_FILE` | Optional; touched every 5 s while the engine runs (the image sets it and checks it for health) |
+
+The `Dockerfile` builds the engine image the same way as the other services:
+UID 10001, no configuration inside, `bot-runner engine` as its command, healthy
+while the heartbeat file is fresh.
 
 SIGINT/SIGTERM stop every session, each cancelling its open orders.
 Behaviour and guarantees: [wiki/bot-runner.md](../wiki/bot-runner.md).
