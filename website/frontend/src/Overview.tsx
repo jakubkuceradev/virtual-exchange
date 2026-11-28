@@ -316,16 +316,21 @@ export function Overview({ active }: { active: boolean }) {
           <div>
             <h3>{'Build your own edge.'}</h3>
             <p className={cx('small muted')}>
-              {'Prefer code? Explore the API account preview.'}
+              {
+                'Prefer code? Trade through the API or host a strategy as a bot.'
+              }
             </p>
           </div>
-          <a
-            href="#account"
-            className={cx('icon-link')}
-            aria-label="Explore API and Account"
-          >
-            {'↗'}
-          </a>
+          <div className={cx('callout-actions')}>
+            <a href="#account" className={cx('button')}>
+              {'API '}
+              <span aria-hidden="true">{'↗'}</span>
+            </a>
+            <a href="#bots" className={cx('button')}>
+              {'Bots '}
+              <span aria-hidden="true">{'↗'}</span>
+            </a>
+          </div>
         </article>
       </div>
     </section>

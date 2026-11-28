@@ -27,7 +27,7 @@ newly built objects. It carries identity, market
 available and reserved, own orders and fills, or an explicit unavailable
 state), asynchronous order commands, `competition` — standings per period and
 the caller's own valuation and history, from the website backend in live mode —
-and `samples`, fixture data for features with no real source yet (API key
+`bots` — the caller's hosted strategies with register/start/stop commands — and `samples`, fixture data for features with no real source yet (API key
 management). Amounts are decimal strings handled by
 [src/trading/decimal.ts](src/trading/decimal.ts); floating point is used only
 for chart geometry and percentages.
@@ -39,6 +39,8 @@ for chart geometry and percentages.
 | [fixtures.ts](src/fixtures.ts) | Fabricated observations: identity, balances, book, candles, performance, rankings. |
 | [trading/context.tsx](src/trading/context.tsx) | Installs one source at the root behind a stable store; the build mode (`--mode mock` or live) picks it and it never switches at runtime. `useSource(select)` subscribes to one slice. |
 | [live/source.ts](src/live/source.ts) / `useLiveSource` | Live source over one `LiveSession` (same-origin `/exchange` proxy) and one `CompetitionFeed` (same-origin `/website` proxy to the website backend). |
+| [live/bots.ts](src/live/bots.ts) | Bots feed: with the in-memory token, polls `/website/bots` every 15 s, every 2 s while a bot is starting or stopping, and at once after a command. Register/start/stop POST to the backend and map its error codes to messages; a lost reply is `unresolved` and the list shows whether it arrived. A failed poll keeps a list already shown. |
+| [trading/mock-bots.ts](src/trading/mock-bots.ts) | Mock bot registry and runner: one sample running bot; a start reports running after 1.5 s, a stop reports stopped. Same name and one-running-bot rules as the backend. |
 | [live/competition.ts](src/live/competition.ts) | Competition feed: polls the public leaderboard every 15 s and, while an identity is known, the caller's `/competition/me` (and their series every 10 minutes) with the in-memory token. Failure or standings older than 3 minutes give the unavailable state; late replies from an earlier token are dropped. |
 | [live/session.ts](src/live/session.ts) | Public (book, trades), public news (separate socket, so a news gap never marks the market stale) and private (orders, fills) subscriptions; subscribe-then-fetch recovery; generation guards against late replies; bounded backoff; heartbeat deadline; process-reset handling; token in memory only. Publishes at most one view per animation frame (none while the tab is hidden) and reuses unchanged slices. The market is tradable on the book snapshot alone; price history loads separately. |
 | Commands (in [live/session.ts](src/live/session.ts)) | Submit/cancel over REST: increment validation, one UUIDv4 per deliberate action, busy/unresolved/rejected outcomes from stable codes, lookup by client ID after an ambiguous reply (never an automatic resubmit), dismissal only after a resync also misses it, cancel races resolved by reading the order, coalesced balance refresh. |
@@ -59,6 +61,7 @@ for chart geometry and percentages.
 | `CandleChart` | Candles with computed scales and labels | — |
 | `PerformanceChart` | Live series with computed scale and dates | Fixed sample scale and labels (mock) |
 | `Leaderboard`, `Nearby`, `RankingRows` | Public standings; the caller's rank, return and neighbourhood when signed in; unranked reasons; unavailable state | — |
+| `Bots` | Everything: register form (name, `.py` file read in the browser, 256 KiB limit), bot table with status, failure reason, start/stop/restart, waiting-for-the-runner after 30 s, signed-out/loading/unavailable states | — (the mock source simulates the runner) |
 | `Credentials` | Unavailable state when `samples` is null | Dummy key create/revoke |
 | `Account` | Identity, account ID, market, connection status | Example request and API notes are provisional |
 

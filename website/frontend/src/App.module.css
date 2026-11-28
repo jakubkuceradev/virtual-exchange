@@ -492,11 +492,16 @@ svg text {
   color: var(--indigo-light);
   line-height: 1.5;
 }
-.icon-link {
+.callout-actions {
   margin-left: auto;
-  color: var(--indigo-light);
-  font-size: 22px;
-  padding: 8px;
+  display: flex;
+  flex-shrink: 0;
+  gap: 8px;
+}
+.callout-actions .button {
+  padding: 8px 12px;
+  font-size: 12px;
+  gap: 10px;
 }
 .api-callout p {
   margin-top: 4px;
@@ -1916,7 +1921,7 @@ pre {
   }
 }
 @media (max-width: 400px) {
-  /* Five entries plus the unread badge must fit a 320px viewport. */
+  /* Six entries plus the unread badge must fit a 320px viewport. */
   .site-header nav {
     overflow-x: auto;
     scrollbar-width: none;
@@ -1927,5 +1932,94 @@ pre {
   }
   .site-header nav a[aria-current="page"]::after {
     bottom: 0;
+  }
+}
+/* Bots view */
+.bots-body {
+  padding: 0 24px 24px;
+}
+.bots-body > .muted {
+  font-size: 12px;
+}
+.file-field input[type="file"] {
+  padding: 8px 12px;
+  font: 12px var(--mono);
+  color: var(--muted);
+}
+.file-field input[type="file"]::file-selector-button {
+  margin-right: 12px;
+  padding: 4px 10px;
+  border: 1px solid #343847;
+  background: transparent;
+  color: var(--text);
+  font: 12px var(--mono);
+  cursor: pointer;
+}
+.bots-submit {
+  width: 100%;
+  justify-content: space-between;
+  margin-top: 22px;
+}
+.bots-feedback {
+  padding: 0 24px;
+}
+.bots-feedback .inline-feedback:not(:empty) {
+  margin: 14px 0 20px;
+}
+.bots-note {
+  margin-top: 14px;
+  font-size: 11px;
+}
+.bots-table td {
+  vertical-align: top;
+}
+.bot-status {
+  font-size: 11px;
+  color: var(--muted);
+}
+.bot-status.pending {
+  color: var(--indigo-light);
+}
+.bot-status.running {
+  color: var(--green);
+}
+.bot-status.failed {
+  color: var(--red);
+}
+.bot-reason {
+  display: block;
+  max-width: 34ch;
+  margin: 4px 0 0 auto;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: normal;
+  text-align: right;
+}
+.bot-actions {
+  display: inline-flex;
+  gap: 6px;
+}
+@media (max-width: 600px) {
+  .bots-body {
+    padding: 0 17px 20px;
+  }
+  .bots-feedback {
+    padding: 0 17px;
+  }
+}
+@media (max-width: 600px) {
+  .api-callout {
+    flex-wrap: wrap;
+  }
+  .api-callout > div:not(.callout-actions) {
+    flex: 1;
+  }
+  .callout-actions {
+    width: 100%;
+    margin-left: 0;
+  }
+  .callout-actions .button {
+    flex: 1;
+    justify-content: space-between;
   }
 }

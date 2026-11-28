@@ -5,6 +5,7 @@
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Account } from './Account';
+import { Bots } from './Bots';
 import { Leaderboard } from './Leaderboard';
 import { useLiveSource } from './live/source.ts';
 import { News } from './News';
@@ -19,7 +20,14 @@ import { useMockSource } from './trading/mock.ts';
 const useActiveSource =
   import.meta.env.MODE === 'mock' ? useMockSource : useLiveSource;
 
-const views = ['overview', 'trade', 'news', 'leaderboard', 'account'] as const;
+const views = [
+  'overview',
+  'trade',
+  'news',
+  'leaderboard',
+  'bots',
+  'account',
+] as const;
 function subscribe(onChange: () => void) {
   window.addEventListener('hashchange', onChange);
   return () => window.removeEventListener('hashchange', onChange);
@@ -121,6 +129,13 @@ function Dashboard() {
             {'Leaderboard'}
           </a>
           <a
+            href="#bots"
+            data-nav="bots"
+            aria-current={view === 'bots' ? 'page' : undefined}
+          >
+            {'Bots'}
+          </a>
+          <a
             href="#account"
             data-nav="account"
             aria-current={view === 'account' ? 'page' : undefined}
@@ -148,6 +163,7 @@ function Dashboard() {
         <Trade active={view === 'trade'} />
         <News active={view === 'news'} />
         <Leaderboard active={view === 'leaderboard'} />
+        <Bots active={view === 'bots'} />
         <Account active={view === 'account'} />
       </main>
       <footer className={cx('site-footer')}>
