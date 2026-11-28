@@ -1,5 +1,9 @@
 # Wiki Update Log
 
+## 2026-11-28
+
+* **Several instruments per exchange**: One exchange now runs several instruments, each with its own book, trades, candles and `book:<id>`/`trades:<id>` channels, over shared per-asset balances (one EUR balance pays for every EUR-quoted instrument; decided: all instruments quote in EUR). `instrument_id` is required on `/book`, `/trades` and `/candles`; bare `book`/`trades` channels are refused. Configuration version 2 lists `instruments` and per-asset `balances`; `/accounts` reports `totals` per asset; store schema 3, older stores refused without migration. Trade IDs stay one sequence across instruments. The frontend, bot runner and website backend still use the single-instrument API.
+
 ## 2026-11-15
 
 * **Website performance**: Live market and account loads are now bounded by what the screen shows, not by exchange history. The chart shows the last 60 one-minute candles, updated per live trade. Strip statistics cover the same window ("1H" instead of "SESSION"). Trading needs only the instrument, book snapshot and account; price history has its own loading and unavailable states. The account keeps every resting order plus the 50 most recent closed orders and 50 most recent fills, becomes ready after `/account/snapshot` (30 s timeout), and loads fill history in the background. The session publishes at most one view per animation frame, and components subscribe to the slices they display. The chart now loads from the exchange's `GET /candles` (one-minute buckets kept in memory, rebuilt at startup) in one request started with the page, instead of trade pages. Exchange-side statistics and a bounded account snapshot remain proposed, not implemented.

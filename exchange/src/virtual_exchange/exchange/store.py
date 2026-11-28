@@ -35,21 +35,19 @@ from virtual_exchange.types import (
 
 FILENAME = "exchange.sqlite3"
 LOCK_FILENAME = "exchange.lock"
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 _TERMINAL = frozenset({OrderStatus.FILLED, OrderStatus.CANCELLED})
 
 _SCHEMA = f"""
 BEGIN;
 CREATE TABLE state (
     id INTEGER PRIMARY KEY CHECK (id = 1),
-    instrument TEXT,
+    instruments TEXT,  -- JSON list, in configuration order
     commit_id INTEGER NOT NULL
 );
 INSERT INTO state VALUES (1, NULL, 0);
 CREATE TABLE accounts (
     account_id TEXT PRIMARY KEY,
-    cash INTEGER NOT NULL,
-    asset INTEGER NOT NULL,
     funding TEXT NOT NULL,
     created_at TEXT NOT NULL,
     order_count INTEGER NOT NULL DEFAULT 0,
@@ -76,7 +74,23 @@ CREATE TABLE fills (
     body TEXT NOT NULL,
     PRIMARY KEY (account_id, account_seq)
 ) WITHOUT ROWID;
-CREATE TABLE trades (seq INTEGER PRIMARY KEY, body TEXT NOT NULL);
+-- Exact decimal amounts: an asset's integer unit may shrink when an instrument
+-- is added, so stored integers would change meaning.
+CREATE TABLE balances (
+    account_id TEXT NOT NULL,
+    asset TEXT NOT NULL,
+    amount TEXT NOT NULL,
+    PRIMARY KEY (account_id, asset)
+) WITHOUT ROWID;
+-- seq is the trade ID, shared by all instruments; instrument_seq numbers one
+-- instrument's trades for paging and candles.
+CREATE TABLE trades (
+    seq INTEGER PRIMARY KEY,
+    instrument_id TEXT NOT NULL,
+    instrument_seq INTEGER NOT NULL,
+    body TEXT NOT NULL,
+    UNIQUE (instrument_id, instrument_seq)
+);
 CREATE TABLE news (seq INTEGER PRIMARY KEY, body TEXT NOT NULL);
 PRAGMA user_version = {SCHEMA_VERSION};
 COMMIT;
@@ -96,9 +110,12 @@ class Recovered:
     """Everything memory needs after startup; history stays in the store."""
 
     commit_id: int
-    accounts: dict[str, tuple[int, int, Funding, datetime]]
+    #: Balances by asset, funding policy and creation time, per account.
+    accounts: dict[str, tuple[dict[str, Decimal], Funding, datetime]]
     open_orders: tuple[OrderSnapshot, ...]
-    trades: int
+    #: Trades so far: the newest trade ID, and the count per instrument.
+    executions: int
+    trades: dict[str, int]
     news: int
 
 
@@ -156,14 +173,16 @@ def _decode[T](kind: type[T], body: str) -> T:
     )
 
 
-def _instrument(body: str) -> Instrument:
-    values = json.loads(body)
-    return Instrument(
-        **{
-            **values,
-            "price_increment": Decimal(values["price_increment"]),
-            "quantity_increment": Decimal(values["quantity_increment"]),
-        }
+def _instruments(body: str) -> tuple[Instrument, ...]:
+    return tuple(
+        Instrument(
+            **{
+                **values,
+                "price_increment": Decimal(values["price_increment"]),
+                "quantity_increment": Decimal(values["quantity_increment"]),
+            }
+        )
+        for values in json.loads(body)
     )
 
 
@@ -220,9 +239,15 @@ class Store:
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             if version != SCHEMA_VERSION:
                 connection.close()
+                advice = (
+                    "; older stores are not migrated: create a new one with "
+                    "`python -m virtual_exchange.admin init-store`"
+                    if version < SCHEMA_VERSION
+                    else ""
+                )
                 raise StoreError(
                     f"The exchange store at {path} has schema version {version}; "
-                    f"this exchange needs version {SCHEMA_VERSION}"
+                    f"this exchange needs version {SCHEMA_VERSION}{advice}"
                 )
             connection.execute("PRAGMA journal_mode = WAL")
             # NORMAL syncs the WAL only at checkpoints. A process crash loses
@@ -355,34 +380,44 @@ class Store:
 
     def adopt(
         self,
-        instrument: Instrument,
-        accounts: Mapping[str, tuple[int, int, Funding]],
+        instruments: Sequence[Instrument],
+        accounts: Mapping[str, tuple[Mapping[str, Decimal], Funding]],
     ) -> Recovered:
         """Apply configuration to the store, or refuse without writing.
 
-        An empty store records the instrument and every account. Later starts
-        keep persisted balances, add only new accounts and refuse a changed
-        instrument or a changed funding policy for an existing account. An
-        account's creation time is when this call first records it.
+        An empty store records the instruments and every account. Later starts
+        keep persisted balances, add new instruments and accounts, and refuse
+        a removed or changed instrument or a changed funding policy for an
+        existing account. An account's creation time is when this call first
+        records it.
         """
         with self._transaction() as db:
-            (stored,) = db.execute("SELECT instrument FROM state").fetchone()
-            if stored is None:
-                db.execute("UPDATE state SET instrument = ?", (_encode(instrument),))
-            else:
-                persisted = _instrument(stored)
+            (stored,) = db.execute("SELECT instruments FROM state").fetchone()
+            configured = {i.instrument_id: i for i in instruments}
+            for persisted in _instruments(stored) if stored else ():
+                current = configured.get(persisted.instrument_id)
+                if current is None:
+                    raise StoreConflict(
+                        "Trading configuration conflicts with the exchange store: "
+                        f"instrument {persisted.instrument_id} was removed"
+                    )
                 for field in fields(Instrument):
-                    if getattr(persisted, field.name) != getattr(
-                        instrument, field.name
-                    ):
+                    old, new = (
+                        getattr(persisted, field.name),
+                        getattr(current, field.name),
+                    )
+                    if old != new:
                         raise StoreConflict(
                             "Trading configuration conflicts with the exchange "
-                            f"store: instrument {field.name} changed from "
-                            f"{getattr(persisted, field.name)} to "
-                            f"{getattr(instrument, field.name)}"
+                            f"store: instrument {persisted.instrument_id} "
+                            f"{field.name} changed from {old} to {new}"
                         )
+            db.execute(
+                "UPDATE state SET instruments = ?",
+                (json.dumps([json.loads(_encode(i)) for i in instruments]),),
+            )
             funding = dict(db.execute("SELECT account_id, funding FROM accounts"))
-            for account, (_, _, policy) in sorted(accounts.items()):
+            for account, (_, policy) in sorted(accounts.items()):
                 if account in funding and funding[account] != policy:
                     raise StoreConflict(
                         "Trading configuration conflicts with the exchange store: "
@@ -390,13 +425,21 @@ class Store:
                         f"{funding[account]} to {policy}"
                     )
             created_at = datetime.now(UTC).isoformat()
+            new = {a: v for a, v in accounts.items() if a not in funding}
             db.executemany(
-                "INSERT INTO accounts (account_id, cash, asset, funding, created_at) "
-                "VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO accounts (account_id, funding, created_at) "
+                "VALUES (?, ?, ?)",
                 [
-                    (account, cash, asset, str(policy), created_at)
-                    for account, (cash, asset, policy) in accounts.items()
-                    if account not in funding
+                    (account, str(policy), created_at)
+                    for account, (_, policy) in new.items()
+                ],
+            )
+            db.executemany(
+                "INSERT INTO balances VALUES (?, ?, ?)",
+                [
+                    (account, asset, format(amount, "f"))
+                    for account, (balances, _) in new.items()
+                    for asset, amount in balances.items()
                 ],
             )
         return self._recover()
@@ -404,17 +447,19 @@ class Store:
     def _recover(self) -> Recovered:
         db = self._db
         (commit_id,) = db.execute("SELECT commit_id FROM state").fetchone()
+        balances: dict[str, dict[str, Decimal]] = {}
+        for account, asset, amount in db.execute("SELECT * FROM balances"):
+            balances.setdefault(account, {})[asset] = Decimal(amount)
         return Recovered(
             commit_id,
             {
                 account: (
-                    cash,
-                    asset,
+                    balances.get(account, {}),
                     Funding(funding),
                     datetime.fromisoformat(created),
                 )
-                for account, cash, asset, funding, created in db.execute(
-                    "SELECT account_id, cash, asset, funding, created_at FROM accounts"
+                for account, funding, created in db.execute(
+                    "SELECT account_id, funding, created_at FROM accounts"
                 )
             },
             tuple(
@@ -425,6 +470,12 @@ class Store:
                 )
             ),
             db.execute("SELECT coalesce(max(seq), 0) FROM trades").fetchone()[0],
+            dict(
+                db.execute(
+                    "SELECT instrument_id, max(instrument_seq) FROM trades "
+                    "GROUP BY instrument_id"
+                )
+            ),
             db.execute("SELECT coalesce(max(seq), 0) FROM news").fetchone()[0],
         )
 
@@ -437,8 +488,8 @@ class Store:
         new_order_id: str | None,
         orders: Iterable[OrderSnapshot],
         fills: Mapping[str, Sequence[Fill]],
-        trades: Sequence[Trade],
-        balances: Mapping[str, tuple[int, int]],
+        trades: Sequence[tuple[int, Trade]],
+        balances: Mapping[str, Mapping[str, Decimal]],
         at: float,
     ) -> None:
         """Make one command's complete changes durable, or none of them."""
@@ -492,12 +543,20 @@ class Store:
                     ],
                 )
             db.executemany(
-                "INSERT INTO trades VALUES (?, ?)",
-                [(int(trade.trade_id), _encode(trade)) for trade in trades],
+                "INSERT INTO trades VALUES (?, ?, ?, ?)",
+                [
+                    (int(trade.trade_id), trade.instrument_id, seq, _encode(trade))
+                    for seq, trade in trades
+                ],
             )
             db.executemany(
-                "UPDATE accounts SET cash = ?, asset = ? WHERE account_id = ?",
-                [(cash, asset, account) for account, (cash, asset) in balances.items()],
+                "INSERT INTO balances VALUES (?, ?, ?) "
+                "ON CONFLICT (account_id, asset) DO UPDATE SET amount = excluded.amount",
+                [
+                    (account, asset, format(amount, "f"))
+                    for account, assets in balances.items()
+                    for asset, amount in assets.items()
+                ],
             )
 
     def prune(self, *, before: float, limit: int) -> int:
@@ -568,35 +627,44 @@ class Store:
             (account, start, stop),
         )
 
-    def trades_between(self, start: int, stop: int) -> tuple[Trade, ...]:
+    def trades_between(
+        self, instrument_id: str, start: int, stop: int
+    ) -> tuple[Trade, ...]:
+        """One instrument's trades with start < ordinal <= stop."""
         return self._range(
             Trade,
-            "SELECT body FROM trades WHERE seq > ? AND seq <= ? ORDER BY seq",
-            (start, stop),
+            "SELECT body FROM trades WHERE instrument_id = ? "
+            "AND instrument_seq > ? AND instrument_seq <= ? ORDER BY instrument_seq",
+            (instrument_id, start, stop),
         )
 
-    def latest_trade(self) -> Trade | None:
+    def latest_trade(self, instrument_id: str) -> Trade | None:
         row = self._db.execute(
-            "SELECT body FROM trades ORDER BY seq DESC LIMIT 1"
+            "SELECT body FROM trades WHERE instrument_id = ? "
+            "ORDER BY instrument_seq DESC LIMIT 1",
+            (instrument_id,),
         ).fetchone()
         return None if row is None else _decode(Trade, row[0])
 
-    def trades_since(self, moment: datetime) -> tuple[Trade, ...]:
-        """Trades executed at or after moment, oldest first.
+    def trades_since(self, instrument_id: str, moment: datetime) -> tuple[Trade, ...]:
+        """One instrument's trades executed at or after moment, oldest first.
 
-        Trade sequence follows execution time, so a binary search over point
+        Trade order follows execution time, so a binary search over point
         reads finds the first one without scanning or a time index.
         """
         (high,) = self._db.execute(
-            "SELECT coalesce(max(seq), 0) FROM trades"
+            "SELECT coalesce(max(instrument_seq), 0) FROM trades "
+            "WHERE instrument_id = ?",
+            (instrument_id,),
         ).fetchone()
         low = 1
         first = high + 1
         while low <= high:
             middle = (low + high) // 2
             row = self._db.execute(
-                "SELECT seq, body FROM trades WHERE seq >= ? ORDER BY seq LIMIT 1",
-                (middle,),
+                "SELECT instrument_seq, body FROM trades WHERE instrument_id = ? "
+                "AND instrument_seq >= ? ORDER BY instrument_seq LIMIT 1",
+                (instrument_id, middle),
             ).fetchone()
             if row is None:
                 high = middle - 1
@@ -607,8 +675,9 @@ class Store:
                 low = row[0] + 1
         return self._range(
             Trade,
-            "SELECT body FROM trades WHERE seq >= ? ORDER BY seq",
-            (first,),
+            "SELECT body FROM trades WHERE instrument_id = ? "
+            "AND instrument_seq >= ? ORDER BY instrument_seq",
+            (instrument_id, first),
         )
 
     def news_between(self, start: int, stop: int) -> tuple[NewsItem, ...]:

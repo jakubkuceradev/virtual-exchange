@@ -35,8 +35,11 @@ def anyio_backend():
 @pytest.fixture
 def exchange():
     return Exchange(
-        instrument=INSTRUMENT,
-        allocations={"alice": (D("1000"), D("3")), "bob": (D("0"), D("10"))},
+        instruments=(INSTRUMENT,),
+        allocations={
+            "alice": {"USD": D("1000"), "ABC": D("3")},
+            "bob": {"USD": D("0"), "ABC": D("10")},
+        },
     )
 
 
@@ -56,14 +59,20 @@ async def balances(exchange, account="alice"):
 @pytest.mark.anyio
 async def test_basic_trade():
     exchange = Exchange(
-        instrument=INSTRUMENT,
-        allocations={"alice": (D("1000"), D(0)), "bob": (D(0), D("10"))},
+        instruments=(INSTRUMENT,),
+        allocations={
+            "alice": {"USD": D("1000"), "ABC": D(0)},
+            "bob": {"USD": D(0), "ABC": D("10")},
+        },
     )
     sell = await exchange.submit_order(
         identity=identity("bob"), order=order(OrderSide.SELL)
     )
     buy = await exchange.submit_order(identity=identity(), order=order(OrderSide.BUY))
-    assert await balances(exchange) == {"USD": (D(800), D(0)), "ABC": (D(2), D(0))}
+    assert await balances(exchange) == {
+        "USD": (D(800), D(0)),
+        "ABC": (D(2), D(0)),
+    }
     assert await balances(exchange, "bob") == {
         "USD": (D(200), D(0)),
         "ABC": (D(8), D(0)),
@@ -80,7 +89,7 @@ async def test_basic_trade():
     assert (maker.order_id, maker.liquidity) == (sell.order_id, Liquidity.MAKER)
     assert (taker.order_id, taker.liquidity) == (buy.order_id, Liquidity.TAKER)
     assert maker.trade_id == taker.trade_id
-    trades = await exchange.list_trades()
+    trades = await exchange.list_trades(instrument_id="ABC-USD")
     assert len(trades["data"]) == 1
     assert trades["data"][0].maker_order_id == sell.order_id
 
@@ -93,10 +102,13 @@ async def test_savings_partial_fill_and_cancellation(exchange):
     receipt = await exchange.submit_order(
         identity=identity(), order=order(OrderSide.BUY, "10")
     )
-    assert await balances(exchange) == {"USD": (D(4), D(600)), "ABC": (D(7), D(0))}
+    assert await balances(exchange) == {
+        "USD": (D(4), D(600)),
+        "ABC": (D(7), D(0)),
+    }
     await exchange.cancel_order(identity=identity(), order_id=receipt.order_id)
     assert (await balances(exchange))["USD"] == (D(604), D(0))
-    assert len((await exchange.list_trades())["data"]) == 1
+    assert len((await exchange.list_trades(instrument_id="ABC-USD"))["data"]) == 1
 
 
 @pytest.mark.anyio
@@ -139,7 +151,7 @@ async def test_self_trade_releases_both_holds(exchange, sell, buy):
         "USD": (D(1000) - remaining_cash, remaining_cash),
         "ABC": (D(3) - remaining_asset, remaining_asset),
     }
-    assert not (await exchange.list_trades())["data"]
+    assert not (await exchange.list_trades(instrument_id="ABC-USD"))["data"]
     assert not (await exchange.list_fills(identity=identity()))["data"]
 
 
@@ -150,7 +162,10 @@ async def test_partial_fill_then_prevention_conserves_assets(exchange):
     )
     await exchange.submit_order(identity=identity(), order=order(OrderSide.SELL, "3"))
     await exchange.submit_order(identity=identity(), order=order(OrderSide.BUY, "5"))
-    assert await balances(exchange) == {"USD": (D(801), D(100)), "ABC": (D(4), D(0))}
+    assert await balances(exchange) == {
+        "USD": (D(801), D(100)),
+        "ABC": (D(4), D(0)),
+    }
     assert await balances(exchange, "bob") == {
         "USD": (D(99), D(0)),
         "ABC": (D(9), D(0)),
@@ -178,7 +193,7 @@ async def test_precommit_failures_leave_everything_unchanged(
         await exchange.get_account_snapshot(identity=identity(a))
         for a in ("alice", "bob")
     ]
-    book = await exchange.get_order_book()
+    book = await exchange.get_order_book(instrument_id="ABC-USD")
     original = getattr(target, method)
 
     def fail(*args, **kwargs):
@@ -192,13 +207,13 @@ async def test_precommit_failures_leave_everything_unchanged(
         await exchange.get_account_snapshot(identity=identity(a))
         for a in ("alice", "bob")
     ] == before
-    current = await exchange.get_order_book()
+    current = await exchange.get_order_book(instrument_id="ABC-USD")
     assert (current.bids, current.asks, current.sequence) == (
         book.bids,
         book.asks,
         book.sequence,
     )
-    assert not (await exchange.list_trades())["data"]
+    assert not (await exchange.list_trades(instrument_id="ABC-USD"))["data"]
 
 
 @pytest.mark.anyio
@@ -250,10 +265,10 @@ async def test_low_decimal_context_and_new_store():
         context.prec = 2
         instrument = Instrument("ABC-USD", "ABC", "USD", D("0.05"), D("0.03"))
         allocations = {
-            "alice": (D("123456789.123"), D("0")),
-            "bob": (D(0), D("123.12")),
+            "alice": {"USD": D("123456789.123"), "ABC": D("0")},
+            "bob": {"USD": D(0), "ABC": D("123.12")},
         }
-        ex = Exchange(instrument=instrument, allocations=allocations)
+        ex = Exchange(instruments=(instrument,), allocations=allocations)
         await ex.submit_order(
             identity=identity("bob"), order=order(OrderSide.SELL, "123.12", "100.05")
         )
@@ -261,7 +276,7 @@ async def test_low_decimal_context_and_new_store():
             identity=identity(), order=order(OrderSide.BUY, "123.12", "100.10")
         )
         assert (await balances(ex))["USD"] == (D("123444470.967"), D(0))
-        fresh = Exchange(instrument=instrument, allocations=allocations)
+        fresh = Exchange(instruments=(instrument,), allocations=allocations)
         assert fresh.process_id != ex.process_id
         assert (await balances(fresh))["USD"] == (D("123456789.123"), D(0))
         assert not (await fresh.list_orders(identity=identity()))["data"]
@@ -290,8 +305,9 @@ async def test_pages_fixed_high_watermark_and_cursor_scope(exchange):
     "contents",
     [
         "{}",
-        '{"version":1,"instrument":{},"accounts":{}}',
-        '{"version":1,"version":1}',
+        '{"version":2,"instruments":[],"accounts":{}}',
+        '{"version":2,"instruments":[{}],"accounts":{}}',
+        '{"version":2,"version":2}',
         "\ufffd",
     ],
 )
@@ -309,21 +325,23 @@ def test_configuration_allocations(tmp_path):
     path.write_text(
         json.dumps(
             {
-                "version": 1,
-                "instrument": {
-                    "instrument_id": "ABC-USD",
-                    "base_asset": "ABC",
-                    "quote_asset": "USD",
-                    "price_increment": "0.01",
-                    "quantity_increment": "0.1",
-                },
-                "accounts": {"alice": {"cash": "1000", "asset": "0"}},
+                "version": 2,
+                "instruments": [
+                    {
+                        "instrument_id": "ABC-USD",
+                        "base_asset": "ABC",
+                        "quote_asset": "USD",
+                        "price_increment": "0.01",
+                        "quantity_increment": "0.1",
+                    }
+                ],
+                "accounts": {"alice": {"balances": {"USD": "1000", "ABC": "0"}}},
             }
         )
     )
     Store.create(tmp_path)
     exchange = Exchange.from_config(path=path, state_dir=tmp_path)
-    assert exchange.amounts.instrument == INSTRUMENT
+    assert exchange.instruments == (INSTRUMENT,)
     exchange.close()
     path.write_text(path.read_text().replace('"1000"', '"-1"'))
     with pytest.raises(TradingConfigurationError):

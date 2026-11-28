@@ -176,9 +176,9 @@ def register_trading(
         return {"process_id": ex.process_id, "data": wire(await ex.list_instruments())}
 
     @app.get("/book")
-    async def book():
+    async def book(instrument_id: str):
         ex = service()
-        snapshot = await ex.get_order_book()
+        snapshot = await ex.get_order_book(instrument_id=instrument_id)
         return {
             "process_id": ex.process_id,
             "commit_id": snapshot.sequence,
@@ -186,15 +186,25 @@ def register_trading(
         }
 
     @app.get("/trades")
-    async def trades(limit: int = 100, cursor: str | None = None):
-        return wire(await service().list_trades(limit=limit, cursor=cursor))
+    async def trades(instrument_id: str, limit: int = 100, cursor: str | None = None):
+        return wire(
+            await service().list_trades(
+                instrument_id=instrument_id, limit=limit, cursor=cursor
+            )
+        )
 
     @app.get("/candles")
     async def candles(
+        instrument_id: str,
         granularity: int = 60,
         start: datetime | None = None,
         end: datetime | None = None,
     ):
         return wire(
-            await service().get_candles(granularity=granularity, start=start, end=end)
+            await service().get_candles(
+                instrument_id=instrument_id,
+                granularity=granularity,
+                start=start,
+                end=end,
+            )
         )

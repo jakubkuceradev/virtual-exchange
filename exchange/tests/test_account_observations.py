@@ -21,9 +21,9 @@ from virtual_exchange.types import (
 
 INSTRUMENT = Instrument("ABC-USD", "ABC", "USD", Decimal("0.01"), Decimal("0.1"))
 ALLOCATIONS = {
-    "alice": (Decimal(1000), Decimal(0)),
-    "bob": (Decimal(0), Decimal(10)),
-    "carol": (Decimal(0), Decimal(0)),
+    "alice": {"USD": Decimal(1000), "ABC": Decimal(0)},
+    "bob": {"USD": Decimal(0), "ABC": Decimal(10)},
+    "carol": {"USD": Decimal(0), "ABC": Decimal(0)},
 }
 TOKENS = [
     ("alice", "alice", [Permission.READ, Permission.TRADE]),
@@ -36,7 +36,7 @@ TOKENS = [
 
 def open_exchange(state_dir, allocations=ALLOCATIONS):
     return Exchange(
-        instrument=INSTRUMENT,
+        instruments=(INSTRUMENT,),
         allocations=allocations,
         funding={"carol": Funding.UNLIMITED},
         store=Store.open(state_dir),
@@ -119,8 +119,7 @@ def test_listing_matches_balances_at_its_commit(state_dir):
             "account_id",
             "funding",
             "created_at",
-            "cash",
-            "asset",
+            "totals",
             "fill_count",
         }
         # Alice's bid filled against carol only; bob's ask rests untouched.
@@ -129,8 +128,8 @@ def test_listing_matches_balances_at_its_commit(state_dir):
             "bob": 0,
             "carol": 1,
         }
-        assert rows["alice"]["cash"] == "700.000"  # 200 of it reserved
-        assert rows["carol"]["asset"] == "-3.0"
+        assert rows["alice"]["totals"]["USD"] == "700.000"  # 200 of it reserved
+        assert rows["carol"]["totals"]["ABC"] == "-3.0"
 
         for account, row in rows.items():
             snapshot = api.get("/balances", headers=headers(account)).json()
@@ -141,8 +140,7 @@ def test_listing_matches_balances_at_its_commit(state_dir):
                 for b in snapshot["data"]
             }
             assert totals == {
-                "USD": Decimal(row["cash"]),
-                "ABC": Decimal(row["asset"]),
+                asset: Decimal(total) for asset, total in row["totals"].items()
             }
 
 
@@ -155,7 +153,7 @@ def test_creation_times_persist_and_mark_later_accounts(state_dir):
     assert len(set(created.values())) == 1  # one startup records them together
 
     exchange = open_exchange(
-        state_dir, {**ALLOCATIONS, "dave": (Decimal(5), Decimal(0))}
+        state_dir, {**ALLOCATIONS, "dave": {"USD": Decimal(5), "ABC": Decimal(0)}}
     )
     with client_for(exchange) as api:
         second = api.get("/accounts", headers=headers("observer")).json()["data"]

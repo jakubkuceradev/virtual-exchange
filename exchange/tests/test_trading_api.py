@@ -17,10 +17,10 @@ from virtual_exchange.types import AuthenticatedIdentity, Instrument, Permission
 def api():
     instrument = Instrument("ABC-USD", "ABC", "USD", Decimal("0.01"), Decimal("0.1"))
     exchange = Exchange(
-        instrument=instrument,
+        instruments=(instrument,),
         allocations={
-            "alice": (Decimal(1000), Decimal(0)),
-            "bob": (Decimal(0), Decimal(10)),
+            "alice": {"USD": Decimal(1000), "ABC": Decimal(0)},
+            "bob": {"USD": Decimal(0), "ABC": Decimal(10)},
         },
     )
     auth = Authenticator(
@@ -75,12 +75,12 @@ def test_real_http_trade_and_anonymous_observations(api):
         ]
         == "filled"
     )
-    trade = api.get("/trades", headers={"Authorization": "invalid optional"}).json()[
-        "data"
-    ][0]
+    trade = api.get(
+        "/trades?instrument_id=ABC-USD", headers={"Authorization": "invalid optional"}
+    ).json()["data"][0]
     assert trade["maker_order_id"] == sell.json()["order_id"]
     assert "account_id" not in trade and "client_order_id" not in trade
-    assert api.get("/book").json()["data"]["asks"] == []
+    assert api.get("/book?instrument_id=ABC-USD").json()["data"]["asks"] == []
     assert api.get("/instruments").status_code == 200
     (taker_fill,) = api.get("/fills", headers=headers()).json()["data"]
     (maker_fill,) = api.get("/fills", headers=headers("bob")).json()["data"]
@@ -211,7 +211,7 @@ def test_unconfigured_trading_preserves_health_and_identity(monkeypatch):
     with TestClient(create_app(authenticator=auth)) as client:
         assert client.get("/health").status_code == 200
         assert client.get("/identity", headers=headers("test")).status_code == 200
-        assert client.get("/book").status_code == 503
+        assert client.get("/book?instrument_id=ABC-USD").status_code == 503
         assert (
             client.post("/orders", headers=headers("test"), json=body()).status_code
             == 503
@@ -236,25 +236,30 @@ def test_recent_trades_pages_keep_a_fixed_history_boundary(api):
     for _ in range(3):
         api.post("/orders", headers=headers("bob"), json=body("sell", quantity="1"))
         api.post("/orders", headers=headers(), json=body(quantity="1"))
-    first = api.get("/trades?limit=1").json()
+    first = api.get("/trades?instrument_id=ABC-USD&limit=1").json()
     assert first["data"][0]["trade_id"] == "3"
     api.post("/orders", headers=headers("bob"), json=body("sell", quantity="1"))
     api.post("/orders", headers=headers(), json=body(quantity="1"))
-    rest = api.get("/trades", params={"cursor": first["next_cursor"]}).json()
+    rest = api.get(
+        "/trades", params={"instrument_id": "ABC-USD", "cursor": first["next_cursor"]}
+    ).json()
     assert [t["trade_id"] for t in rest["data"]] == ["2", "1"]
-    assert api.get("/trades?limit=1").json()["data"][0]["trade_id"] == "4"
+    assert (
+        api.get("/trades?instrument_id=ABC-USD&limit=1").json()["data"][0]["trade_id"]
+        == "4"
+    )
 
 
 def test_hostile_amounts_are_rejected_without_blocking_the_exchange(api):
     for value in ("1E+999999999", "1E-999999999", "9" * 10_000):
         response = api.post("/orders", headers=headers(), json=body(price=value))
         assert response.json() == {"error": "invalid_order"}
-    assert api.get("/book").json()["data"]["bids"] == []
+    assert api.get("/book?instrument_id=ABC-USD").json()["data"]["bids"] == []
 
 
 def test_book_and_balances_report_the_commit_they_describe(api):
     assert api.post("/orders", headers=headers(), json=body()).status_code == 201
-    book = api.get("/book").json()
+    book = api.get("/book?instrument_id=ABC-USD").json()
     balances = api.get("/balances", headers=headers()).json()
     snapshot = api.get("/account/snapshot", headers=headers()).json()
     assert book["commit_id"] == book["data"]["sequence"] == snapshot["commit_id"]
