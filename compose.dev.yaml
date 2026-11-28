@@ -1,0 +1,47 @@
+# Local full stack with bots: the exchange with trading accounts, the website
+# backend with its store and Redis, and the bot engine. Configuration comes
+# from .secrets/, created by dev/secrets.sh. From the repository root:
+#
+#   sh dev/secrets.sh
+#   alias dc='docker compose -f compose.yaml -f compose.dev.yaml --profile bots'
+#   dc build
+#   dc run --rm --no-deps api python -m virtual_exchange.admin init-store
+#   dc run --rm --no-deps website-backend python -m pqc_website.admin init-store
+#   dc up
+#
+# Then open http://127.0.0.1:8080 and connect with .secrets/exchange/alice.token.
+# `dc down -v` removes the stores; run both init-store commands again after it.
+
+services:
+  api:
+    environment:
+      EXCHANGE_AUTH_CONFIG: /run/exchange/auth.json
+      EXCHANGE_TRADING_CONFIG: /run/exchange/trading.json
+    volumes:
+      - ./.secrets/exchange/auth.json:/run/exchange/auth.json:ro
+      - ./.secrets/exchange/trading.json:/run/exchange/trading.json:ro
+
+  website-backend:
+    environment:
+      WEBSITE_STATE_DIR: /var/lib/virtual-exchange-website
+      WEBSITE_EXCHANGE_URL: http://api:8000
+      WEBSITE_EXCHANGE_TOKEN_FILE: /run/secrets/exchange-observer-token
+      WEBSITE_REDIS_URL: redis://backend@redis:6379/0
+      WEBSITE_REDIS_PASSWORD_FILE: /run/secrets/redis-backend-password
+    volumes:
+      - website-state:/var/lib/virtual-exchange-website
+    secrets: [exchange-observer-token, redis-backend-password]
+    networks: [default, bus]  # the exchange on default, Redis on bus
+    depends_on:
+      api:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+secrets:
+  exchange-observer-token:
+    file: ./.secrets/exchange/observer.token
+
+volumes:
+  website-state:

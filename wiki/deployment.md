@@ -70,12 +70,15 @@ default stack and the CI container check are unchanged:
   and disables the default user; `redis/redis.conf` keeps an append-only file
   in the `redis-data` volume.
 - `bot-runner` joins `default` (to reach the exchange) and `bus`.
-- Locally, `redis/dev-secrets.sh` creates `.secrets/` (ignored by git) with the
-  two Redis passwords; bot account tokens go in
-  `.secrets/bot-tokens/<account_id>`; then run
-  `docker compose --profile bots up --build`. The backend is not wired to Redis
-  yet: it gets the `redis-backend-password` secret and the `bus` network when it
-  starts sending commands.
+- The base `website-backend` stays unconfigured (health only), so CI is
+  unchanged. `compose.dev.yaml` is the configured local stack: it gives the
+  exchange auth and trading configuration, and the backend a state volume, the
+  observer token, the `bus` network and the `redis-backend-password` secret
+  (ACL user `backend`). `dev/secrets.sh` creates everything it needs under
+  `.secrets/` (ignored by git): the Redis passwords, exchange tokens for `alice`,
+  `bob` and the observer, `auth.json`, `trading.json`, and
+  `.secrets/bot-tokens/<account_id>` for the engine. The steps (init both
+  stores once, then `up`) are at the top of `compose.dev.yaml`.
 
 A real deployment supplies its own secrets with restrictive permissions and
 adds an ACL user per additional engine ID.

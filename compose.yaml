@@ -23,7 +23,7 @@ services:
     ports:
       - "127.0.0.1:${WEBSITE_PORT:-8080}:8080"
 
-  # ---- Bots (`docker compose --profile bots up`; secrets: redis/dev-secrets.sh)
+  # ---- Bots (`--profile bots`; a configured local stack: compose.dev.yaml)
 
   redis:
     image: redis:7.4.2
