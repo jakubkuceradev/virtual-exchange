@@ -25,6 +25,7 @@ def test_the_fleet_has_15_makers_and_15_takers_that_all_load(tmp_path):
         command = parse_command({"command": json.dumps(bot.start_command())})
         assert isinstance(command, StartBot)
         assert command.bot_run_id == f"fleet:{bot.name}"
+        assert command.instrument_id == "QCX-EUR"
         # As a worker loads it: exactly one strategy class, with these params.
         cls = load_strategy_class(command.strategy.source, tmp_path)
         cls()

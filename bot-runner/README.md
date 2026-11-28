@@ -63,7 +63,7 @@ EXCHANGE_URL=http://127.0.0.1:8000 BOT_TOKEN_FILE=/private/bot.token \
 | --- | --- |
 | `EXCHANGE_URL` | REST base URL; the WebSocket is `<base>/ws` (`https://site/exchange` works) |
 | `BOT_TOKEN` / `BOT_TOKEN_FILE` | Bearer token with `read` and `trade` |
-| `INSTRUMENT_ID` | Optional; refuse to start if the exchange lists another instrument |
+| `INSTRUMENT_ID` | Optional; the instrument to trade (default: the first the exchange lists); refused if not listed |
 | `LOG_LEVEL` | `INFO` by default |
 
 SIGINT/SIGTERM stop the session and cancel its open orders (`cancel_on_exit`).
