@@ -4,14 +4,20 @@ import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
+import anyio
+import fakeredis
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
 from pqc_website.api import create_app, sample
-from pqc_website.competition import Competition
+from pqc_website.bot_runner_client import BotRunnerClient
+from pqc_website.data_access.bot_registry_store import BotRegistryStore
+from pqc_website.data_access.competition_store import CompetitionDataStore
+from pqc_website.data_access.database import Database
 from pqc_website.exchange_client import AccountRow, ExchangeClient
-from pqc_website.store import Store
+from pqc_website.service.bot_registry import BotRegistry
+from pqc_website.service.competition import Competition
 
 D = Decimal
 CREATED = datetime(2026, 1, 1, tzinfo=UTC)
@@ -82,7 +88,7 @@ def setup():
     http = httpx2.AsyncClient(
         transport=httpx2.MockTransport(fake), base_url="http://exchange"
     )
-    competition = Competition(Store.memory())
+    competition = Competition(CompetitionDataStore(Database.memory()))
     exchange = ExchangeClient(http, "observer")
     app = create_app(competition=competition, exchange=exchange, sample_interval=None)
     return fake, competition, exchange, app
@@ -224,3 +230,187 @@ def test_frozen_standings_are_listed_and_named_by_local_start(setup):
         {"rank": 1, "account_id": "alice", "return_percent": "10.000000"}
     ]
     assert missing.status_code == 404
+
+
+# ---- Bots ----
+
+ALICE = {"Authorization": "Bearer alice-token"}
+CAROL = {"Authorization": "Bearer carol-token"}
+STRATEGY = "class Maker(BaseStrategy):\n    pass\n"
+
+
+@pytest.fixture
+def bots_app(tmp_path):
+    fake = FakeExchange()
+    http = httpx2.AsyncClient(
+        transport=httpx2.MockTransport(fake), base_url="http://exchange"
+    )
+    redis = fakeredis.FakeAsyncRedis(decode_responses=True)
+    bots = BotRegistry(
+        BotRegistryStore(Database.memory()), tmp_path, BotRunnerClient(redis)
+    )
+    app = create_app(
+        exchange=ExchangeClient(http, "observer"),
+        bots=bots,
+        sample_interval=None,
+        follow_reports=False,
+    )
+    return app, redis
+
+
+def test_bots_are_unavailable_without_a_bot_runner(setup):
+    *_, app = setup
+    with TestClient(app) as client:
+        response = client.get("/bots", headers=ALICE)
+    assert response.status_code == 503
+    assert response.json() == {"error": "bots_unavailable"}
+
+
+def test_bot_routes_need_a_token(bots_app):
+    app, _ = bots_app
+    with TestClient(app) as client:
+        assert client.get("/bots").status_code == 401
+        assert client.post("/bots/1/start").status_code == 401
+
+
+def test_a_participant_registers_starts_and_stops_a_bot(bots_app):
+    app, redis = bots_app
+    with TestClient(app) as client:
+        created = client.post(
+            "/bots", headers=ALICE, json={"name": "maker", "source": STRATEGY}
+        )
+        assert created.status_code == 201
+        bot = created.json()
+        assert (bot["name"], bot["desired"], bot["status"]) == (
+            "maker",
+            "stopped",
+            None,
+        )
+
+        started = client.post(f"/bots/{bot['bot_id']}/start", headers=ALICE)
+        assert started.status_code == 200
+        assert (started.json()["desired"], started.json()["status"]) == (
+            "running",
+            "starting",
+        )
+
+        listed = client.get("/bots", headers=ALICE).json()
+        assert listed["account_id"] == "alice"
+        assert [b["bot_id"] for b in listed["data"]] == [bot["bot_id"]]
+        assert client.get("/bots", headers=CAROL).json()["data"] == []
+
+        stopped = client.post(f"/bots/{bot['bot_id']}/stop", headers=ALICE)
+        assert stopped.json()["status"] == "stopping"
+
+        commands = client.portal.call(redis.xrange, "bot-runner:default:commands")
+    assert [json.loads(f["command"])["type"] for _, f in commands] == [
+        "start",
+        "stop",
+    ]
+
+
+def test_bot_errors_have_codes(bots_app):
+    app, _ = bots_app
+    with TestClient(app) as client:
+        bot = client.post(
+            "/bots", headers=ALICE, json={"name": "maker", "source": STRATEGY}
+        ).json()
+        again = client.post(
+            "/bots", headers=ALICE, json={"name": "maker", "source": STRATEGY}
+        )
+        assert (again.status_code, again.json()) == (409, {"error": "bot_name_taken"})
+
+        broken = client.post(
+            "/bots", headers=ALICE, json={"name": "broken", "source": "def f(:\n"}
+        )
+        assert broken.status_code == 422
+        assert broken.json()["error"] == "invalid_strategy"
+        assert broken.json()["detail"].startswith("Line 1")
+
+        foreign = client.post(f"/bots/{bot['bot_id']}/start", headers=CAROL)
+        assert (foreign.status_code, foreign.json()) == (
+            404,
+            {"error": "unknown_bot"},
+        )
+
+        other = client.post(
+            "/bots", headers=ALICE, json={"name": "other", "source": STRATEGY}
+        ).json()
+        client.post(f"/bots/{bot['bot_id']}/start", headers=ALICE)
+        busy = client.post(f"/bots/{other['bot_id']}/start", headers=ALICE)
+        assert (busy.status_code, busy.json()) == (409, {"error": "account_busy"})
+
+
+def test_the_app_applies_bot_runner_reports_in_the_background(tmp_path):
+    fake = FakeExchange()
+    http = httpx2.AsyncClient(
+        transport=httpx2.MockTransport(fake), base_url="http://exchange"
+    )
+    redis = fakeredis.FakeAsyncRedis(decode_responses=True)
+    bots = BotRegistry(
+        BotRegistryStore(Database.memory()),
+        tmp_path,
+        BotRunnerClient(redis, block_ms=10),
+    )
+    app = create_app(
+        exchange=ExchangeClient(http, "observer"), bots=bots, sample_interval=None
+    )
+    with TestClient(app) as client:
+        bot = client.post(
+            "/bots", headers=ALICE, json={"name": "maker", "source": STRATEGY}
+        ).json()
+        client.post(f"/bots/{bot['bot_id']}/start", headers=ALICE)
+        status = {
+            "bot_run_id": str(bot["bot_id"]),
+            "state": "running",
+            "reason": None,
+            "engine_id": "default",
+            "at": datetime.now(UTC).isoformat(),
+        }
+        client.portal.call(
+            redis.xadd, "bot-runner:status", {"status": json.dumps(status)}
+        )
+        for _ in range(100):
+            current = client.get("/bots", headers=ALICE).json()["data"][0]
+            if current["status"] == "running":
+                break
+            client.portal.call(anyio.sleep, 0.01)
+        assert current["status"] == "running"
+
+
+def test_a_stopped_bot_is_deleted_and_a_running_one_refused(bots_app):
+    app, _ = bots_app
+    with TestClient(app) as client:
+        bot = client.post(
+            "/bots", headers=ALICE, json={"name": "maker", "source": STRATEGY}
+        ).json()
+        path = f"/bots/{bot['bot_id']}"
+        client.post(f"{path}/start", headers=ALICE)
+        running = client.delete(path, headers=ALICE)
+        assert (running.status_code, running.json()) == (
+            409,
+            {"error": "bot_running"},
+        )
+        assert client.delete(path, headers=CAROL).status_code == 404
+        client.post(f"{path}/stop", headers=ALICE)
+        assert client.delete(path, headers=ALICE).status_code == 204
+        assert client.get("/bots", headers=ALICE).json()["data"] == []
+        assert client.delete(path, headers=ALICE).status_code == 404
+
+
+def test_the_eleventh_bot_is_refused(bots_app):
+    app, _ = bots_app
+    with TestClient(app) as client:
+        for number in range(10):
+            client.post(
+                "/bots",
+                headers=ALICE,
+                json={"name": f"bot {number}", "source": STRATEGY},
+            )
+        refused = client.post(
+            "/bots", headers=ALICE, json={"name": "extra", "source": STRATEGY}
+        )
+        assert (refused.status_code, refused.json()) == (
+            409,
+            {"error": "too_many_bots"},
+        )

@@ -21,7 +21,7 @@ That is why their GHCR packages may be public.
 | Image | Listens | Health | Runtime input | State volume |
 | --- | --- | --- | --- | --- |
 | `exchange` | 8000 | `GET /health` | `EXCHANGE_AUTH_CONFIG`, `EXCHANGE_TRADING_CONFIG` | `/var/lib/virtual-exchange` (`EXCHANGE_STATE_DIR`, set by the image) |
-| `website-backend` | 8000 | `GET /health` | `WEBSITE_STATE_DIR`, `WEBSITE_EXCHANGE_TOKEN_FILE`, `WEBSITE_EXCHANGE_URL` | `/var/lib/virtual-exchange-website` when `WEBSITE_STATE_DIR` points there |
+| `website-backend` | 8000 | `GET /health` | `WEBSITE_STATE_DIR`, `WEBSITE_EXCHANGE_TOKEN_FILE`, `WEBSITE_EXCHANGE_URL`; bots: `WEBSITE_REDIS_URL`, `WEBSITE_REDIS_PASSWORD_FILE`, `WEBSITE_BOT_ENGINE_ID` | `/var/lib/virtual-exchange-website` when `WEBSITE_STATE_DIR` points there |
 | `website` | 8080 | `GET /healthz` (website only) | `EXCHANGE_UPSTREAM`, `WEBSITE_BACKEND_UPSTREAM` (both required) | none |
 | `bot-runner` | none | heartbeat file fresh within 30 s | `EXCHANGE_URL`, `REDIS_URL` (names the ACL user), `REDIS_PASSWORD_FILE`, `BOT_TOKENS_DIR`, `ENGINE_ID` | none |
 

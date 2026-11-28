@@ -2,6 +2,14 @@
 
 ## 2026-11-28
 
+* **Website store split and bot registry**: The website backend's SQLite file now also holds the bot registry (schema version 2). `Database` owns the file, lock, transactions, versions and backup; `CompetitionDataStore` and `BotRegistryStore` hold only their queries. Each bot records the user's `desired` state apart from the runner's reported `status`; an account may want at most one bot running, because a bot treats every order on its account as its own. Older stores are upgraded with `python -m pqc_website.admin migrate-store` while the backend is stopped. Business logic moved to `pqc_website.service`.
+
+* **Bot routes (website backend)**: `GET /bots`, `POST /bots` (name and strategy source; parsed, never run; stored by SHA-256), `POST /bots/{id}/start` and `/stop`. Each request is recorded, then sent to the engine's Redis command stream; a refused command returns 503 and is resent when the user repeats the request. A background task applies `bot-runner:status` reports, ignoring those older than the bot's current status (so a late `stopped` from an earlier run cannot override a new start). Configured by `WEBSITE_REDIS_URL`; the Compose wiring of the backend to Redis is still open.
+
+* **Bots view (frontend)**: New Bots navigation entry. Participants upload one `.py` strategy with a name, see their bots with status and failure reason, and start, stop or restart them. Start and stop return at once with `starting`/`stopping`; the view polls `/website/bots` every 2 s until the runner reports (15 s otherwise) and shows "waiting for the bot runner" after 30 s without a report. The mock build simulates the runner. Not yet exercised against a running backend and engine.
+
+* **Bot limits and deletion**: An account keeps at most 10 bots (409 `too_many_bots`) and still wants at most one running. `DELETE /bots/{id}` removes a stopped bot (409 `bot_running` while wanted running) and deletes its strategy file once no other bot uses it. The Bots view shows `n / 10`, disables registering at the limit, and deletes after an inline confirmation.
+
 * **Redis for bots (Compose)**: Added Redis and the bot-runner image to the root `compose.yaml` under the `bots` profile: Redis only on the internal `bus` network, ACL users built from password files at startup, append-only persistence; documented in deployment images.
 
 * **Redis transport**: Decided Redis runs on an internal Docker network over TCP (not a shared Unix socket), with per-role ACL users (backend writes commands and reads status; each engine reads its own commands and writes status), passwords as files and an append-only file. Added the bot-runner image (UID 10001, heartbeat-file health check).

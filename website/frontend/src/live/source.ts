@@ -1,8 +1,8 @@
 /**
  * @implemented-ui Live TradingSource: the exchange through the same-origin
- * /exchange proxy, and competition data from the website backend under /website.
- * One LiveSession and one CompetitionFeed per app; both start on mount.
- * The token stays in memory; the feed sees it only while an identity is known.
+ * /exchange proxy, and competition data and bots from the website backend under /website.
+ * One LiveSession, CompetitionFeed and BotsFeed per app; all start on mount.
+ * The token stays in memory; the feeds see it only while an identity is known.
  */
 import {
   useEffect,
@@ -12,6 +12,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import type { TradingSource } from '../trading/types.ts';
+import { BotsFeed } from './bots.ts';
 import { CompetitionFeed } from './competition.ts';
 import { createRest } from './rest.ts';
 import type { SocketLike } from './session.ts';
@@ -46,6 +47,14 @@ export function createBrowserFeed() {
   });
 }
 
+export function createBrowserBots() {
+  return new BotsFeed({
+    fetch: (input, init) => fetch(input, init),
+    setTimeout: (callback, ms) => window.setTimeout(callback, ms),
+    clearTimeout: (handle) => window.clearTimeout(handle as number),
+  });
+}
+
 /** Frame-coalesced publishing; hidden tabs publish once when shown again. */
 function schedule(callback: () => void) {
   requestAnimationFrame(() => callback());
@@ -54,21 +63,36 @@ function schedule(callback: () => void) {
 export function useLiveSource(): TradingSource {
   const [session] = useState(createBrowserSession);
   const [feed] = useState(createBrowserFeed);
+  const [botsFeed] = useState(createBrowserBots);
   const token = useRef<string | null>(null);
   useEffect(() => {
     session.start();
     feed.start();
+    botsFeed.open();
     return () => {
       session.stop();
       feed.stop();
+      botsFeed.close();
     };
-  }, [session, feed]);
+  }, [session, feed, botsFeed]);
   const view = useSyncExternalStore(session.subscribe, session.getView);
   const competition = useSyncExternalStore(feed.subscribe, feed.getView);
+  const botsView = useSyncExternalStore(botsFeed.subscribe, botsFeed.getView);
   const accountId = view.identity?.accountId ?? null;
   useEffect(() => {
     feed.setToken(accountId ? token.current : null);
-  }, [feed, accountId]);
+    botsFeed.setToken(accountId ? token.current : null);
+  }, [feed, botsFeed, accountId]);
+  const bots = useMemo(
+    () => ({
+      view: botsView,
+      register: botsFeed.register,
+      start: botsFeed.startBot,
+      stop: botsFeed.stopBot,
+      delete: botsFeed.deleteBot,
+    }),
+    [botsFeed, botsView],
+  );
   const commands = view.commands;
   const trading = useMemo(
     () => ({
@@ -92,10 +116,11 @@ export function useLiveSource(): TradingSource {
       disconnect: () => {
         token.current = null;
         feed.setToken(null);
+        botsFeed.setToken(null);
         session.disconnect();
       },
     }),
-    [session, feed],
+    [session, feed, botsFeed],
   );
   return useMemo(
     () => ({
@@ -108,8 +133,9 @@ export function useLiveSource(): TradingSource {
       trading,
       session: controls,
       competition,
+      bots,
       samples: null,
     }),
-    [view, trading, controls, competition],
+    [view, trading, controls, competition, bots],
   );
 }

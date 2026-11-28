@@ -5,7 +5,7 @@
  * Converts the demo's integer cents/whole units to decimal strings at this boundary
  * so views share one record shape with the live exchange source.
  */
-import { useState } from 'react';
+import { useMemo, useState, useSyncExternalStore } from 'react';
 import type { Order as DemoOrder, Feedback, SubmitResult } from '../demo.ts';
 import { createDemo } from '../demo.ts';
 import type { Period } from '../fixtures.ts';
@@ -19,6 +19,7 @@ import {
 } from '../fixtures.ts';
 import type { Decimal } from './decimal.ts';
 import { add, fromUnits, isZero, mul } from './decimal.ts';
+import { MockBots } from './mock-bots.ts';
 import type {
   Candle,
   Competition,
@@ -180,6 +181,18 @@ export function useMockSource(): TradingSource {
   );
   const [demo] = useState(() => createDemo(empty));
   const [news] = useState(() => (empty ? [] : sampleNews(Date.now())));
+  const [mockBots] = useState(() => new MockBots(!empty));
+  const botsView = useSyncExternalStore(mockBots.subscribe, mockBots.getView);
+  const bots = useMemo(
+    () => ({
+      view: botsView,
+      register: mockBots.register,
+      start: mockBots.start,
+      stop: mockBots.stop,
+      delete: mockBots.delete,
+    }),
+    [mockBots, botsView],
+  );
   const [, setVersion] = useState(0);
   const [feedback, setFeedback] = useState<Outcome | null>(null);
   function run<T>(command: () => T): T {
@@ -277,6 +290,7 @@ export function useMockSource(): TradingSource {
       whole(state.holdings),
       state.lastPrice == null ? null : cents(state.lastPrice),
     ),
+    bots,
     samples: { credentials },
   };
 }

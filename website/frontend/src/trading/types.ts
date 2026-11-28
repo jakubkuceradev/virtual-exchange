@@ -216,6 +216,46 @@ export type Competition =
       personal: Personal | null;
     };
 
+/**
+ * What is known about a bot's process: `starting`/`stopping` until the bot
+ * runner reports, then its `running`, `stopped` or `failed`.
+ */
+export type BotStatus =
+  | 'starting'
+  | 'running'
+  | 'stopping'
+  | 'stopped'
+  | 'failed';
+
+/** One of the caller's bots. Times are epoch milliseconds. */
+export type Bot = {
+  id: number;
+  name: string;
+  createdAt: number;
+  /** What the user last asked for. */
+  desired: 'running' | 'stopped';
+  /** Null until the bot is first started. */
+  status: BotStatus | null;
+  /** Why the bot failed, when it did. */
+  statusReason: string | null;
+  statusAt: number | null;
+};
+
+export type BotsView =
+  | { status: 'signed-out' | 'loading' | 'unavailable' }
+  | { status: 'ready'; bots: readonly Bot[] };
+
+/** The caller's hosted strategies and the commands on them. */
+export type Bots = {
+  view: BotsView;
+  /** Register a strategy file as a new, stopped bot. */
+  register: (name: string, source: string) => Promise<Outcome>;
+  start: (id: number) => Promise<Outcome>;
+  stop: (id: number) => Promise<Outcome>;
+  /** Remove a stopped bot. */
+  delete: (id: number) => Promise<Outcome>;
+};
+
 export type TradingSource = {
   kind: 'mock' | 'live';
   identity: Identity | null;
@@ -229,6 +269,8 @@ export type TradingSource = {
   /** Participant-facing notice such as an exchange restart. */
   notice: string | null;
   competition: Competition;
+  /** Hosted strategies: the website backend in live mode, a simulation in mock. */
+  bots: Bots;
   /** Null in live mode: API key management is unavailable. */
   samples: Samples | null;
 };

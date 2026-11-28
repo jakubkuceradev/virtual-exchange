@@ -1,10 +1,11 @@
 import { expect, test } from '@playwright/test';
 
-const views = ['overview', 'trade', 'leaderboard', 'account'] as const;
+const views = ['overview', 'trade', 'leaderboard', 'bots', 'account'] as const;
 const names = {
   overview: 'Overview',
   trade: 'Trade QC',
   leaderboard: 'Leaderboard',
+  bots: 'Bots',
   account: 'API / Account',
 };
 
@@ -273,4 +274,98 @@ test('all content remains available without page overflow at intermediate widths
       ).toBe(true);
     }
   }
+});
+
+test('bots register, run one at a time, and follow the runner to running', async ({
+  page,
+}) => {
+  const view = page.locator('[data-view="bots"]');
+  const strategy = (name: string) => ({
+    name,
+    mimeType: 'text/x-python',
+    buffer: Buffer.from('class Momentum(BaseStrategy):\n    pass\n'),
+  });
+  await page.goto('/#bots');
+  await expect(
+    view.getByRole('cell', { name: 'Spread maker', exact: true }),
+  ).toBeVisible();
+
+  await page.setInputFiles('#bot-file', strategy('momentum.py'));
+  await expect(page.locator('#bot-name')).toHaveAttribute(
+    'placeholder',
+    'momentum',
+  );
+  await view.getByRole('button', { name: /Register bot/ }).click();
+  await expect(view.getByRole('status').first()).toHaveText(
+    'Bot registered. Start it when ready.',
+  );
+  await page.setInputFiles('#bot-file', strategy('momentum.py'));
+  await view.getByRole('button', { name: /Register bot/ }).click();
+  await expect(view.getByRole('status').first()).toHaveText(
+    'You already have a bot with this name.',
+  );
+
+  // The sample bot runs, so a second one is refused until it stops.
+  await view.getByRole('button', { name: 'Start momentum' }).click();
+  await expect(view.getByRole('status').nth(1)).toHaveText(
+    'Another of your bots is running. Stop it first.',
+  );
+  await view.getByRole('button', { name: 'Stop Spread maker' }).click();
+  const sample = view.locator('tr', { hasText: 'Spread maker' });
+  await expect(sample).toContainText('Stopped');
+  await view.getByRole('button', { name: 'Start momentum' }).click();
+  const momentum = view.locator('tr', { hasText: 'momentum' });
+  await expect(momentum).toContainText('Starting…');
+  await expect(momentum).toContainText('Running');
+  await expect(
+    view.getByRole('button', { name: 'Stop momentum' }),
+  ).toBeEnabled();
+});
+
+test('bots are deleted after confirmation and an account keeps at most ten', async ({
+  page,
+}) => {
+  const view = page.locator('[data-view="bots"]');
+  const register = async (name: string) => {
+    await page.setInputFiles('#bot-file', {
+      name: 'strategy.py',
+      mimeType: 'text/x-python',
+      buffer: Buffer.from('x = 1\n'),
+    });
+    await page.fill('#bot-name', name);
+    await view.getByRole('button', { name: /Register bot/ }).click();
+    await expect(view.getByRole('status').first()).toHaveText(
+      'Bot registered. Start it when ready.',
+    );
+  };
+  await page.goto('/#bots');
+
+  // The running sample bot offers no Delete until it is stopped.
+  await expect(
+    view.getByRole('button', { name: 'Delete Spread maker' }),
+  ).toHaveCount(0);
+  await view.getByRole('button', { name: 'Stop Spread maker' }).click();
+  await expect(view.locator('tr', { hasText: 'Spread maker' })).toContainText(
+    'Stopped',
+  );
+  await view.getByRole('button', { name: 'Delete Spread maker' }).click();
+  await view.getByRole('button', { name: 'Keep Spread maker' }).click();
+  await expect(
+    view.getByRole('cell', { name: 'Spread maker', exact: true }),
+  ).toBeVisible();
+  await view.getByRole('button', { name: 'Delete Spread maker' }).click();
+  await view
+    .getByRole('button', { name: 'Confirm deleting Spread maker' })
+    .click();
+  await expect(view.getByRole('status').nth(1)).toHaveText('Bot deleted.');
+  await expect(view.getByText('No bots yet.')).toBeVisible();
+
+  for (let number = 1; number <= 10; number++) await register(`bot ${number}`);
+  await expect(
+    view.getByRole('heading', { level: 2, name: /Bots/ }),
+  ).toContainText('10 / 10');
+  await expect(view.getByText(/the most an account can keep/)).toBeVisible();
+  await expect(
+    view.getByRole('button', { name: /Register bot/ }),
+  ).toBeDisabled();
 });
