@@ -29,7 +29,7 @@ test('a burst of book and trade updates stays within budget', async () => {
   await h.reply('/instruments', instruments());
   const market = h.sockets[0];
   market?.open();
-  market?.deliver(subscribed({ book: 0, trades: 0 }));
+  market?.deliver(subscribed({ 'book:QC-EUR': 0, 'trades:QC-EUR': 0 }));
   market?.deliver(
     ...bookSnapshot(
       0,
@@ -85,14 +85,14 @@ test('a burst of book and trade updates stays within budget', async () => {
   let trades = 0;
   for (let sequence = 1; sequence <= 1000; sequence++) {
     market?.deliver(
-      frame('book', sequence, 'update', [
+      frame('book:QC-EUR', sequence, 'update', [
         { side: 'buy', price: '99', quantity: String(sequence) },
       ]),
     );
     if (sequence % 10 === 0) {
       trades++;
       market?.deliver(
-        frame('trades', trades, 'update', [
+        frame('trades:QC-EUR', trades, 'update', [
           tradeRecord(String(newest + trades), '100.00', '1', at),
         ]),
       );

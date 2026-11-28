@@ -32,14 +32,14 @@ test('order versions never regress and fills deduplicate', () => {
   state = applyOrders(state, [
     orderRecord('a', 4, { status: 'cancelled', remaining_quantity: '0' }),
   ]);
-  assert.equal(orderRows(state)[0]?.status, 'open');
+  assert.equal(orderRows(state, 'QC-EUR')[0]?.status, 'open');
   state = applyOrders(state, [
     orderRecord('a', 7, { status: 'filled', remaining_quantity: '0' }),
   ]);
-  assert.equal(orderRows(state)[0]?.status, 'filled');
+  assert.equal(orderRows(state, 'QC-EUR')[0]?.status, 'filled');
   state = applyFills(state, [fillRecord('1', 'a'), fillRecord('2', 'a')]);
   assert.deepEqual(
-    fillRows(state).map((row) => row.id),
+    fillRows(state, 'QC-EUR').map((row) => row.id),
     ['2:a', '1:a'],
   );
 });
@@ -83,7 +83,7 @@ test('retention keeps every resting order and the most recent closed ones', () =
     ),
   ];
   let state = install(snapshot({ ...rawBase, orders }));
-  const rows = orderRows(state);
+  const rows = orderRows(state, 'QC-EUR');
   assert.equal(rows.length, CLOSED_ORDER_LIMIT + 1);
   assert.ok(rows.some((row) => row.id === 'resting-old'));
   assert.equal(rows[0]?.id, `closed-${CLOSED_ORDER_LIMIT + 29}`);
@@ -96,9 +96,9 @@ test('retention keeps every resting order and the most recent closed ones', () =
       accepted_at: at(500),
     }),
   ]);
-  assert.equal(orderRows(state).length, CLOSED_ORDER_LIMIT + 1);
-  assert.equal(orderRows(state)[0]?.id, 'closed-new');
-  assert.ok(!orderRows(state).some((row) => row.id === 'closed-30'));
+  assert.equal(orderRows(state, 'QC-EUR').length, CLOSED_ORDER_LIMIT + 1);
+  assert.equal(orderRows(state, 'QC-EUR')[0]?.id, 'closed-new');
+  assert.ok(!orderRows(state, 'QC-EUR').some((row) => row.id === 'closed-30'));
 });
 
 test('retention keeps the most recent fills', () => {
@@ -106,7 +106,7 @@ test('retention keeps the most recent fills', () => {
     fillRecord(String(index + 1), 'a'),
   );
   const state = applyFills(install(base), fills);
-  const rows = fillRows(state);
+  const rows = fillRows(state, 'QC-EUR');
   assert.equal(rows.length, FILL_LIMIT);
   assert.equal(rows[0]?.id, `${FILL_LIMIT + 20}:a`);
   assert.equal(rows.at(-1)?.id, '21:a');

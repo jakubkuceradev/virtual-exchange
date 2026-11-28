@@ -18,15 +18,15 @@ function feedAll(assembler: Assembler, frames: string[]) {
 }
 
 test('snapshot then sequenced updates produce complete events in order', () => {
-  const stream = new Assembler(['book', 'trades']);
+  const stream = new Assembler(['book:QC-EUR', 'trades:QC-EUR']);
   const events = feedAll(stream, [
-    subscribed({ book: 4, trades: 2 }),
+    subscribed({ 'book:QC-EUR': 4, 'trades:QC-EUR': 2 }),
     ...bookSnapshot(4, [['99.00', '1']], [['101.00', '3']]),
-    frame('book', 5, 'update', [
+    frame('book:QC-EUR', 5, 'update', [
       { side: 'sell', price: '101.00', quantity: '0' },
     ]),
-    frame('trades', 3, 'update', []),
-    heartbeat({ book: 5, trades: 3 }),
+    frame('trades:QC-EUR', 3, 'update', []),
+    heartbeat({ 'book:QC-EUR': 5, 'trades:QC-EUR': 3 }),
   ]);
   assert.deepEqual(
     events.map((event) => event.kind),
@@ -35,10 +35,10 @@ test('snapshot then sequenced updates produce complete events in order', () => {
 });
 
 test('fragmented bundles apply only once complete', () => {
-  const stream = new Assembler(['trades']);
-  stream.feed(subscribed({ trades: 0 }));
+  const stream = new Assembler(['trades:QC-EUR']);
+  stream.feed(subscribed({ 'trades:QC-EUR': 0 }));
   const payload = Array.from({ length: 50 }, (_, index) => ({ index }));
-  const parts = fragments('trades', 1, 'update', payload, 4);
+  const parts = fragments('trades:QC-EUR', 1, 'update', payload, 4);
   assert.deepEqual(stream.feed(parts[0] as string), []);
   assert.deepEqual(stream.feed(parts[1] as string), []);
   assert.deepEqual(stream.feed(parts[2] as string), []);
@@ -48,17 +48,23 @@ test('fragmented bundles apply only once complete', () => {
 });
 
 test('an interrupted fragmented bundle breaks the stream', () => {
-  const stream = new Assembler(['trades', 'book']);
+  const stream = new Assembler(['trades:QC-EUR', 'book:QC-EUR']);
   feedAll(stream, [
-    subscribed({ trades: 0, book: 0 }),
+    subscribed({ 'trades:QC-EUR': 0, 'book:QC-EUR': 0 }),
     ...bookSnapshot(0, [], []),
   ]);
-  const parts = fragments('trades', 1, 'update', [{ a: 1 }, { b: 2 }], 2);
+  const parts = fragments(
+    'trades:QC-EUR',
+    1,
+    'update',
+    [{ a: 1 }, { b: 2 }],
+    2,
+  );
   stream.feed(parts[0] as string);
   assert.throws(
     () =>
       stream.feed(
-        frame('book', 1, 'update', [
+        frame('book:QC-EUR', 1, 'update', [
           { side: 'buy', price: '1', quantity: '1' },
         ]),
       ),
@@ -67,25 +73,31 @@ test('an interrupted fragmented bundle breaks the stream', () => {
 });
 
 test('sequence gaps, duplicates, and early updates break the stream', () => {
-  const gap = new Assembler(['trades']);
-  gap.feed(subscribed({ trades: 7 }));
-  assert.throws(() => gap.feed(frame('trades', 9, 'update', [])), StreamBroken);
-
-  const duplicate = new Assembler(['trades']);
-  duplicate.feed(subscribed({ trades: 7 }));
-  duplicate.feed(frame('trades', 8, 'update', []));
+  const gap = new Assembler(['trades:QC-EUR']);
+  gap.feed(subscribed({ 'trades:QC-EUR': 7 }));
   assert.throws(
-    () => duplicate.feed(frame('trades', 8, 'update', [])),
+    () => gap.feed(frame('trades:QC-EUR', 9, 'update', [])),
     StreamBroken,
   );
 
-  const early = new Assembler(['book']);
-  early.feed(subscribed({ book: 1 }));
-  assert.throws(() => early.feed(frame('book', 2, 'update', [])), StreamBroken);
-
-  const unconfirmed = new Assembler(['trades']);
+  const duplicate = new Assembler(['trades:QC-EUR']);
+  duplicate.feed(subscribed({ 'trades:QC-EUR': 7 }));
+  duplicate.feed(frame('trades:QC-EUR', 8, 'update', []));
   assert.throws(
-    () => unconfirmed.feed(frame('trades', 1, 'update', [])),
+    () => duplicate.feed(frame('trades:QC-EUR', 8, 'update', [])),
+    StreamBroken,
+  );
+
+  const early = new Assembler(['book:QC-EUR']);
+  early.feed(subscribed({ 'book:QC-EUR': 1 }));
+  assert.throws(
+    () => early.feed(frame('book:QC-EUR', 2, 'update', [])),
+    StreamBroken,
+  );
+
+  const unconfirmed = new Assembler(['trades:QC-EUR']);
+  assert.throws(
+    () => unconfirmed.feed(frame('trades:QC-EUR', 1, 'update', [])),
     StreamBroken,
   );
 });
@@ -100,15 +112,16 @@ test('a heartbeat ahead of applied sequences reveals a silent gap', () => {
 });
 
 test('a different process identity is reported distinctly', () => {
-  const stream = new Assembler(['trades'], 'process-1');
+  const stream = new Assembler(['trades:QC-EUR'], 'process-1');
   assert.throws(
-    () => stream.feed(subscribed({ trades: 0 }, { process: 'process-2' })),
+    () =>
+      stream.feed(subscribed({ 'trades:QC-EUR': 0 }, { process: 'process-2' })),
     ProcessChanged,
   );
 });
 
 test('malformed frames break the stream', () => {
-  const stream = new Assembler(['trades']);
+  const stream = new Assembler(['trades:QC-EUR']);
   assert.throws(() => stream.feed('not json'), StreamBroken);
   assert.throws(() => stream.feed('{"channel":"control"}'), StreamBroken);
 });

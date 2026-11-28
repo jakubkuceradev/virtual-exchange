@@ -131,11 +131,12 @@ export function useLiveSource(): TradingSource {
       account: view.account,
       notice: view.notice,
       trading,
+      selectInstrument: session.selectInstrument,
       session: controls,
       competition,
       bots,
       samples: null,
     }),
-    [view, trading, controls, competition, bots],
+    [view, trading, controls, competition, bots, session.selectInstrument],
   );
 }

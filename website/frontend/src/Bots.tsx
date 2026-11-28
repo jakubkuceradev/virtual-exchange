@@ -16,7 +16,12 @@ import {
 import { newsTime } from './news-format.ts';
 import { cx } from './styles';
 import { useSource } from './trading/context.tsx';
-import type { Bot, Bots as BotsSource, Outcome } from './trading/types.ts';
+import type {
+  Bot,
+  Bots as BotsSource,
+  Instrument,
+  Outcome,
+} from './trading/types.ts';
 
 const VIEW_LABEL = {
   'signed-out': 'Not connected',
@@ -191,6 +196,7 @@ function Register({ bots }: { bots: BotsSource }) {
 }
 
 type Command = 'start' | 'stop' | 'delete';
+type Act = (bot: Bot, command: Command, instrumentId?: string) => void;
 
 /** @implemented-ui Bot table with start/stop/delete; one command at a time. */
 function BotList({ bots }: { bots: BotsSource }) {
@@ -200,13 +206,20 @@ function BotList({ bots }: { bots: BotsSource }) {
   const [confirming, setConfirming] = useState<number | null>(null);
   const view = bots.view;
   const now = Date.now();
+  const instruments = useSource((s) => s.market.instruments);
+  // A bot never started defaults to the market shown on the Trade page.
+  const shown = useSource((s) => s.market.instrument?.id ?? null);
 
-  async function act(bot: Bot, command: Command) {
+  async function act(bot: Bot, command: Command, instrumentId?: string) {
     setConfirming(null);
     setBusyId(bot.id);
     setFeedback(null);
     try {
-      setFeedback(await bots[command](bot.id));
+      setFeedback(
+        await (command === 'start'
+          ? bots.start(bot.id, instrumentId ?? '')
+          : bots[command](bot.id)),
+      );
     } finally {
       setBusyId(null);
     }
@@ -237,6 +250,7 @@ function BotList({ bots }: { bots: BotsSource }) {
           <thead>
             <tr>
               <th scope="col">{'Name'}</th>
+              <th scope="col">{'Market'}</th>
               <th scope="col">{'Status'}</th>
               <th scope="col">{'Updated'}</th>
               <th scope="col">
@@ -247,7 +261,7 @@ function BotList({ bots }: { bots: BotsSource }) {
           <tbody id="bots-body">
             {view.status !== 'ready' ? (
               <tr>
-                <td className={cx('empty-cell')} colSpan={4}>
+                <td className={cx('empty-cell')} colSpan={5}>
                   {view.status === 'signed-out'
                     ? 'Connect your token to see your bots.'
                     : view.status === 'loading'
@@ -257,7 +271,7 @@ function BotList({ bots }: { bots: BotsSource }) {
               </tr>
             ) : view.bots.length === 0 ? (
               <tr>
-                <td className={cx('empty-cell')} colSpan={4}>
+                <td className={cx('empty-cell')} colSpan={5}>
                   {'No bots yet. Register a strategy to create one.'}
                 </td>
               </tr>
@@ -272,6 +286,8 @@ function BotList({ bots }: { bots: BotsSource }) {
                   confirming={confirming === bot.id}
                   confirm={(on) => setConfirming(on ? bot.id : null)}
                   act={act}
+                  instruments={instruments}
+                  shown={shown}
                 />
               ))
             )}
@@ -293,6 +309,8 @@ function BotRow({
   confirming,
   confirm,
   act,
+  instruments,
+  shown,
 }: {
   bot: Bot;
   now: number;
@@ -300,13 +318,39 @@ function BotRow({
   busy: boolean;
   confirming: boolean;
   confirm: (on: boolean) => void;
-  act: (bot: Bot, command: Command) => void;
+  act: Act;
+  instruments: readonly Instrument[];
+  shown: string | null;
 }) {
   const updated = bot.statusAt ?? bot.createdAt;
   const failed = bot.status === 'failed';
+  const startable = bot.desired === 'stopped' || failed;
+  const [picked, setPicked] = useState<string | null>(null);
+  const market = picked ?? bot.instrumentId ?? shown;
   return (
     <tr data-bot-id={bot.id}>
       <td>{bot.name}</td>
+      <td>
+        {startable && instruments.length > 1 ? (
+          <select
+            className={cx('instrument-select bot-market')}
+            aria-label={`Market for ${bot.name}`}
+            value={market ?? ''}
+            disabled={disabled}
+            onChange={(event) => setPicked(event.target.value)}
+          >
+            {instruments.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.id}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <span className={cx('muted')}>
+            {(startable ? market : bot.instrumentId) ?? '—'}
+          </span>
+        )}
+      </td>
       <td>
         <span className={cx('bot-status', statusTone(bot))}>
           {statusLabel(bot, now)}
@@ -348,6 +392,7 @@ function BotRow({
               disabled={disabled}
               confirm={confirm}
               act={act}
+              market={market}
             />
           )}
         </span>
@@ -361,11 +406,14 @@ function BotCommands({
   disabled,
   confirm,
   act,
+  market,
 }: {
   bot: Bot;
   disabled: boolean;
   confirm: (on: boolean) => void;
-  act: (bot: Bot, command: Command) => void;
+  act: Act;
+  /** The instrument a start runs the bot on. */
+  market: string | null;
 }) {
   const failed = bot.status === 'failed';
   return (
@@ -374,9 +422,9 @@ function BotCommands({
         <UnstyledButton
           className={cx('cancel-button')}
           type="button"
-          disabled={disabled}
+          disabled={disabled || market === null}
           aria-label={`${failed ? 'Restart' : 'Start'} ${bot.name}`}
-          onClick={() => act(bot, 'start')}
+          onClick={() => market && act(bot, 'start', market)}
         >
           {failed ? 'Restart' : 'Start'}
         </UnstyledButton>

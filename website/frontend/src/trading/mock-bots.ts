@@ -31,6 +31,7 @@ export class MockBots {
           status: 'running',
           statusReason: null,
           statusAt: at,
+          instrumentId: 'QC-EUR',
         },
       ];
       this.view = { status: 'ready', bots: this.bots };
@@ -64,6 +65,7 @@ export class MockBots {
         status: null,
         statusReason: null,
         statusAt: null,
+        instrumentId: null,
       },
     ]);
     return {
@@ -72,7 +74,7 @@ export class MockBots {
     };
   };
 
-  start = async (id: number): Promise<Outcome> => {
+  start = async (id: number, instrumentId: string): Promise<Outcome> => {
     const bot = this.bots.find((item) => item.id === id);
     if (!bot) return rejected('This bot no longer exists.');
     if (this.bots.some((item) => item.id !== id && item.desired === 'running'))
@@ -81,7 +83,7 @@ export class MockBots {
       bot.desired !== 'running' ||
       !(pending(bot) || bot.status === 'running')
     )
-      this.change(id, { desired: 'running', status: 'starting' });
+      this.change(id, { desired: 'running', status: 'starting', instrumentId });
     setTimeout(() => this.report(id, 'running'), START_DELAY_MS);
     return {
       kind: 'accepted',

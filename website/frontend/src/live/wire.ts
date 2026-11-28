@@ -79,6 +79,7 @@ export function balance(value: unknown): WireBalance {
 
 export type WireOrder = {
   orderId: string;
+  instrumentId: string;
   side: Side;
   price: Decimal;
   quantity: Decimal;
@@ -94,6 +95,7 @@ export function order(value: unknown): WireOrder {
   if (!STATUSES.has(status)) throw new WireError('Expected order status');
   return {
     orderId: text(raw.order_id),
+    instrumentId: text(raw.instrument_id),
     side: side(raw.side),
     price: decimal(raw.limit_price),
     quantity: decimal(raw.quantity),
@@ -110,6 +112,7 @@ export type WireFill = {
   fillId: string;
   tradeId: string;
   orderId: string;
+  instrumentId: string;
   side: Side;
   price: Decimal;
   quantity: Decimal;
@@ -121,6 +124,7 @@ export function fill(value: unknown): WireFill {
     fillId: text(raw.fill_id),
     tradeId: text(raw.trade_id),
     orderId: text(raw.order_id),
+    instrumentId: text(raw.instrument_id),
     side: side(raw.side),
     price: decimal(raw.price),
     quantity: decimal(raw.quantity),

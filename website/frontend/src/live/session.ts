@@ -191,13 +191,19 @@ export class LiveSession {
     market: new Memo<MarketView>(),
     book: new Memo<MarketView['book']>(),
     instrument: new Memo<MarketView['instrument']>(),
+    instruments: new Memo<MarketView['instruments']>(),
     identity: new Memo<Identity | null>(),
     news: new Memo<NewsView>(),
     account: new Memo<AccountView>(),
   };
 
   private processId: string | null = null;
+  /** Every listed instrument; null until /instruments answered. */
+  private instruments: WireInstrument[] | null = null;
+  /** The selected instrument: the public market and account rows follow it. */
   private instrument: WireInstrument | null = null;
+  /** The chosen instrument ID, kept across exchange restarts. */
+  private selectedId: string | null = null;
   private restartedAt: number | null = null;
 
   // Public market
@@ -402,6 +408,7 @@ export class LiveSession {
     this.endNews();
     this.endPrivate();
     this.processId = null;
+    this.instruments = null;
     this.instrument = null;
     this.book = null;
     this.bookLive = false;
@@ -462,51 +469,84 @@ export class LiveSession {
   }
 
   /**
-   * Instrument, candle snapshot and subscription start together: none waits
-   * for another, so the chart needs one round trip after the page loads.
+   * The selected instrument's candle snapshot and subscription start
+   * together, so the chart needs one round trip once instruments are known.
    */
   private startPublic() {
     this.endPublic();
     const link = new Link();
     this.publicLink = link;
     this.bufferedTrades = [];
+    const instrument = this.instrument;
+    if (!instrument) {
+      void this.loadInstruments(link);
+      return;
+    }
+    const id = instrument.instrumentId;
     this.open(
       link,
-      ['book', 'trades'],
+      [`book:${id}`, `trades:${id}`],
       null,
       (event) => this.onPublic(link, event),
       () => this.retryPublic(),
     );
-    link.candles = this.loadCandles(link);
-    if (!this.instrument) void this.loadInstrument(link);
+    link.candles = this.loadCandles(link, id);
   }
 
-  private async loadInstrument(link: Link) {
+  /** List instruments, select one (the chosen, else the first), then start. */
+  private async loadInstruments(link: Link) {
     try {
       const raw = object(
         await this.env.rest.get('/instruments'),
         'instruments',
       );
       if (!link.alive || !this.sameProcess(text(raw.process_id))) return;
-      const first = list(raw.data)[0];
-      if (!first) throw new Error('No instrument');
-      this.instrument = decodeInstrument(first);
-      this.marketReady();
+      const instruments = list(raw.data).map(decodeInstrument);
+      const selected =
+        instruments.find((i) => i.instrumentId === this.selectedId) ??
+        instruments[0];
+      if (!selected) throw new Error('No instrument');
+      this.instruments = instruments;
+      this.instrument = selected;
       this.emit();
+      this.startPublic();
     } catch {
       if (link.alive) this.retryPublic();
     }
   }
+
+  /** Show another instrument's market; the account stream is unaffected. */
+  selectInstrument = (instrumentId: string) => {
+    const next = this.instruments?.find((i) => i.instrumentId === instrumentId);
+    if (!next || next === this.instrument) return;
+    this.selectedId = instrumentId;
+    this.instrument = next;
+    this.book = null;
+    this.bookLive = false;
+    this.history = new MarketHistory();
+    this.historySynced = false;
+    this.historyPhase = 'loading';
+    this.marketPhase = 'connecting';
+    this.emit();
+    if (!this.running) return;
+    this.env.clearTimeout(this.publicRetry);
+    this.publicAttempt = 0;
+    this.startPublic();
+  };
 
   /**
    * Replace the price history with a fresh candle snapshot, retrying with
    * backoff. Runs only while live trades are buffered (not yet synced), so the
    * snapshot plus the bridge and buffer reproduce every execution exactly once.
    */
-  private async loadCandles(link: Link) {
+  private async loadCandles(link: Link, instrumentId: string) {
     for (let attempt = 0; link.alive; attempt++) {
       try {
-        const snapshot = candleSnapshot(await this.env.rest.get('/candles'));
+        const snapshot = candleSnapshot(
+          await this.env.rest.get(
+            `/candles?instrument_id=${encodeURIComponent(instrumentId)}`,
+          ),
+        );
         if (!link.alive || !this.sameProcess(snapshot.processId)) return;
         this.history = MarketHistory.fromCandles(
           snapshot.candles,
@@ -536,7 +576,7 @@ export class LiveSession {
         this.bookLive = true;
         break;
       case 'update':
-        if (event.channel === 'book') {
+        if (event.channel.startsWith('book:')) {
           if (!this.book || !this.bookLive)
             throw new Error('Update before snapshot');
           this.book = applyLevels(this.book, event.payload);
@@ -568,7 +608,8 @@ export class LiveSession {
    */
   private async syncHistory(link: Link) {
     await link.candles;
-    if (!link.alive) return;
+    if (!link.alive || !this.instrument) return;
+    const instrumentId = this.instrument.instrumentId;
     const bridged: WireTrade[] = [];
     let reached = false;
     let cursor: string | null = null;
@@ -577,6 +618,7 @@ export class LiveSession {
       let trades: WireTrade[];
       try {
         page = await this.env.rest.page('/trades', null, {
+          instrument_id: instrumentId,
           limit: String(BRIDGE_PAGE_SIZE),
           ...(cursor ? { cursor } : {}),
         });
@@ -602,7 +644,7 @@ export class LiveSession {
     // Too many trades in between: a snapshot taken now, while subscribed and
     // buffering, leaves no gap.
     if (!reached) {
-      await this.loadCandles(link);
+      await this.loadCandles(link, instrumentId);
       if (!link.alive) return;
     } else this.history.load(bridged);
     for (const entry of this.bufferedTrades) this.history.add(entry);
@@ -1231,12 +1273,23 @@ export class LiveSession {
           }
         : null,
     );
+    const instruments = this.memo.instruments.get([this.instruments], () =>
+      (this.instruments ?? []).map((item) => ({
+        id: item.instrumentId,
+        baseAsset: item.baseAsset,
+        quoteAsset: item.quoteAsset,
+        baseName: null,
+        priceIncrement: item.priceIncrement,
+        quantityIncrement: item.quantityIncrement,
+      })),
+    );
     const book = this.memo.book.get([this.book], () =>
       this.book ? toBook(this.book) : null,
     );
     const market = this.memo.market.get(
       [
         this.marketPhase,
+        instruments,
         instrument,
         book,
         history,
@@ -1246,6 +1299,7 @@ export class LiveSession {
       (): MarketView => {
         return {
           status: this.marketPhase,
+          instruments,
           instrument,
           book,
           lastPrice: history.lastPrice,
@@ -1326,8 +1380,8 @@ export class LiveSession {
       canTrade: this.permissions.includes('trade'),
       cash: holding(account.balances, instrument.quoteAsset),
       asset: holding(account.balances, instrument.baseAsset),
-      orders: orderRows(account),
-      fills: fillRows(account),
+      orders: orderRows(account, instrument.instrumentId),
+      fills: fillRows(account, instrument.instrumentId),
       fillsReady: this.fillsReady,
     };
   }

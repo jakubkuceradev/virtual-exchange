@@ -86,7 +86,7 @@ test('a news gap resubscribes the feed without touching the market', async () =>
   await h.reply('/instruments', instruments());
   const market = h.sockets.at(-1);
   market?.open();
-  market?.deliver(subscribed({ book: 0, trades: 0 }));
+  market?.deliver(subscribed({ 'book:QC-EUR': 0, 'trades:QC-EUR': 0 }));
   market?.deliver(...bookSnapshot(0, [], []));
   await h.reply('/candles', candles());
   await h.reply('/trades', page([]));

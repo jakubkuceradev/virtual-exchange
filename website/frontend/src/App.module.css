@@ -2027,3 +2027,24 @@ pre {
     justify-content: space-between;
   }
 }
+/* Market switcher on the Trade page */
+.instrument-select {
+  margin-top: 6px;
+  padding: 4px 26px 4px 8px;
+  border: 1px solid #343847;
+  border-radius: 0;
+  background: #090b10
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%238f96a8' fill='none'/%3E%3C/svg%3E")
+    no-repeat right 8px center;
+  color: var(--text);
+  font: 12px var(--mono);
+  appearance: none;
+  cursor: pointer;
+}
+.instrument-select:focus-visible {
+  outline: 1px solid var(--indigo-light);
+  border-color: var(--indigo-light);
+}
+.bot-market {
+  margin-top: 0;
+}

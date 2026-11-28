@@ -21,9 +21,9 @@ async function publicReady(h: ReturnType<typeof harness>) {
   assert.ok(socket);
   socket.open();
   assert.deepEqual(socket.sent, [
-    { type: 'subscribe', channels: ['book', 'trades'] },
+    { type: 'subscribe', channels: ['book:QC-EUR', 'trades:QC-EUR'] },
   ]);
-  socket.deliver(subscribed({ book: 0, trades: 0 }));
+  socket.deliver(subscribed({ 'book:QC-EUR': 0, 'trades:QC-EUR': 0 }));
   socket.deliver(...bookSnapshot(0, [['99.00', '1']], [['101.00', '2']]));
   await h.reply('/candles', candles());
   await h.reply('/trades', page([]));
@@ -63,11 +63,11 @@ test('the candle snapshot, bridge, and buffered trades count each execution once
   const socket = h.sockets[0];
   assert.ok(socket);
   socket.open();
-  socket.deliver(subscribed({ book: 0, trades: 4 }));
+  socket.deliver(subscribed({ 'book:QC-EUR': 0, 'trades:QC-EUR': 4 }));
   socket.deliver(...bookSnapshot(0, [], []));
   // A live event arrives before the history replies and overlaps the bridge.
   socket.deliver(
-    frame('trades', 5, 'update', [tradeRecord('5', '102.00', '1')]),
+    frame('trades:QC-EUR', 5, 'update', [tradeRecord('5', '102.00', '1')]),
   );
   // The book alone makes the market tradable; history loads separately.
   assert.equal(h.session.getView().market.status, 'ready');
@@ -102,7 +102,7 @@ test('the candle snapshot, bridge, and buffered trades count each execution once
 test('a sequence gap marks the market stale and resubscribes after backoff', async () => {
   const h = harness();
   const socket = await publicReady(h);
-  socket.deliver(frame('book', 2, 'update', []));
+  socket.deliver(frame('book:QC-EUR', 2, 'update', []));
   assert.equal(socket.closed, true);
   assert.equal(h.session.getView().market.status, 'stale');
   assert.match(h.session.getView().notice ?? '', /Reconnecting/);
@@ -110,7 +110,7 @@ test('a sequence gap marks the market stale and resubscribes after backoff', asy
   const next = h.sockets.at(-1);
   assert.notEqual(next, socket);
   next?.open();
-  next?.deliver(subscribed({ book: 3, trades: 0 }));
+  next?.deliver(subscribed({ 'book:QC-EUR': 3, 'trades:QC-EUR': 0 }));
   next?.deliver(...bookSnapshot(3, [], [['105.00', '1']]));
   await h.reply('/candles', candles());
   await h.reply('/trades', page([]));
@@ -130,10 +130,12 @@ test('a new process identity clears all state and explains the reset', async () 
   const h = harness();
   const socket = await publicReady(h);
   socket.deliver(
-    frame('trades', 1, 'update', [tradeRecord('1', '100.00', '1')]),
+    frame('trades:QC-EUR', 1, 'update', [tradeRecord('1', '100.00', '1')]),
   );
   assert.equal(h.session.getView().market.lastPrice, '100.00');
-  socket.deliver(frame('trades', 2, 'update', [], { process: 'process-2' }));
+  socket.deliver(
+    frame('trades:QC-EUR', 2, 'update', [], { process: 'process-2' }),
+  );
   const view = h.session.getView();
   assert.equal(view.market.lastPrice, null);
   assert.equal(view.market.book, null);
@@ -306,11 +308,11 @@ test('an unreachable exchange is reported, never replaced with fixtures', async 
   assert.equal(view.market.status, 'unavailable');
   assert.equal(view.market.book, null);
   assert.match(view.notice ?? '', /unreachable/);
+  // Nothing subscribes until an instrument is known.
+  assert.equal(h.sockets.length, 0);
   await h.advance(1000);
   await h.reply('/instruments', instruments());
-  // The socket opens with the instrument request: one per attempt, never more.
-  assert.equal(h.sockets.length, 2);
-  assert.equal(h.sockets[0]?.closed, true);
+  assert.equal(h.sockets.length, 1);
 });
 
 test('a slow-client close (1013) is transient and resubscribes', async () => {
@@ -352,7 +354,7 @@ test('stopping (unmount) closes both sockets and leaves no timers', async () => 
   assert.equal(market.closed, true);
   assert.equal(account?.closed, true);
   assert.equal(h.pendingTimers(), 0);
-  market.deliver(frame('book', 1, 'update', []));
+  market.deliver(frame('book:QC-EUR', 1, 'update', []));
   await h.advance(60_000);
   assert.equal(h.sockets.length, 2);
 });
@@ -372,25 +374,65 @@ async function subscribedMarket(h: ReturnType<typeof harness>) {
   const socket = h.sockets[0];
   assert.ok(socket);
   socket.open();
-  socket.deliver(subscribed({ book: 0, trades: 0 }));
+  socket.deliver(subscribed({ 'book:QC-EUR': 0, 'trades:QC-EUR': 0 }));
   socket.deliver(...bookSnapshot(0, [['99.00', '1']], [['101.00', '2']]));
   return socket;
 }
 
-test('instrument, candles, and the subscription start together', async () => {
+test('instruments load first, then candles and the subscription start together', async () => {
   const h = harness();
   h.session.start();
   await h.flush();
-  assert.deepEqual(h.requests.map((request) => request.path).sort(), [
-    '/candles',
-    '/instruments',
-  ]);
+  assert.deepEqual(
+    h.requests.map((request) => request.path),
+    ['/instruments'],
+  );
+  assert.equal(h.sockets.length, 0);
+  await h.reply('/instruments', instruments());
+  assert.deepEqual(
+    h.requests.map((request) => request.path),
+    ['/candles?instrument_id=QC-EUR'],
+  );
   assert.equal(h.sockets.length, 1);
+});
+
+test('selecting another instrument resubscribes its market and filters the account', async () => {
+  const h = harness();
+  h.session.start();
+  await h.reply('/instruments', instruments('process-1', true));
+  const first = h.sockets[0];
+  first?.open();
+  assert.deepEqual(
+    h.session.getView().market.instruments.map((i) => i.id),
+    ['QC-EUR', 'QCX-EUR'],
+  );
+  assert.equal(h.session.getView().market.instrument?.id, 'QC-EUR');
+
+  h.session.selectInstrument('QCX-EUR');
+  const view = h.session.getView();
+  assert.equal(view.market.instrument?.id, 'QCX-EUR');
+  assert.equal(view.market.status, 'connecting');
+  assert.equal(view.market.book, null);
+  assert.equal(first?.closed, true);
+  const second = h.sockets.at(-1);
+  second?.open();
+  assert.deepEqual(second?.sent, [
+    { type: 'subscribe', channels: ['book:QCX-EUR', 'trades:QCX-EUR'] },
+  ]);
+  await h.flush();
+  assert.ok(
+    h.requests.some((r) => r.path === '/candles?instrument_id=QCX-EUR'),
+  );
+  // Unknown or unchanged selections do nothing.
+  h.session.selectInstrument('NOPE');
+  h.session.selectInstrument('QCX-EUR');
+  assert.equal(h.sockets.at(-1), second);
 });
 
 test('the chart appears from candles before the subscription is confirmed', async () => {
   const h = harness();
   h.session.start();
+  await h.reply('/instruments', instruments());
   await h.reply(
     '/candles',
     candles([bar(10, '100.00'), bar(11, '101.00')], '9'),
@@ -484,7 +526,7 @@ test('a resubscribe reloads candles and bridges again', async () => {
   await h.advance(1000);
   const next = h.sockets.at(-1);
   next?.open();
-  next?.deliver(subscribed({ book: 0, trades: 0 }));
+  next?.deliver(subscribed({ 'book:QC-EUR': 0, 'trades:QC-EUR': 0 }));
   next?.deliver(...bookSnapshot(0, [], []));
   await h.reply(
     '/candles',
@@ -503,7 +545,7 @@ test('changes between frames publish one view, and unchanged slices keep identit
   await h.reply('/instruments', instruments());
   const socket = h.sockets[0];
   socket?.open();
-  socket?.deliver(subscribed({ book: 0, trades: 0 }));
+  socket?.deliver(subscribed({ 'book:QC-EUR': 0, 'trades:QC-EUR': 0 }));
   socket?.deliver(...bookSnapshot(0, [['99.00', '1']], [['101.00', '2']]));
   await h.reply('/candles', candles([bar(0, '100.00')], '1'));
   await h.reply('/trades', page([]));
@@ -513,7 +555,7 @@ test('changes between frames publish one view, and unchanged slices keep identit
   h.session.subscribe(() => published++);
   for (let sequence = 1; sequence <= 50; sequence++)
     socket?.deliver(
-      frame('book', sequence, 'update', [
+      frame('book:QC-EUR', sequence, 'update', [
         { side: 'buy', price: '99.00', quantity: String(sequence) },
       ]),
     );

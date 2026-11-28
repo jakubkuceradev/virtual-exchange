@@ -41,6 +41,8 @@ const MESSAGES: Record<string, string> = {
   bot_running: 'Stop the bot before deleting it.',
   too_many_bots: 'You can keep at most 10 bots. Delete one first.',
   unknown_bot: 'This bot no longer exists.',
+  unknown_instrument: 'The exchange does not list that market.',
+  exchange_unavailable: 'The exchange is unreachable. Try again.',
   bot_runner_unavailable:
     'Saved, but the bot runner did not receive it. Try again.',
   bots_unavailable: 'Bots are not available on this server.',
@@ -70,6 +72,8 @@ function decodeBot(value: unknown): Bot {
     statusReason:
       raw.status_reason == null ? null : text(raw.status_reason, 'reason'),
     statusAt: raw.status_at == null ? null : instant(raw.status_at, 'time'),
+    instrumentId:
+      raw.instrument_id == null ? null : text(raw.instrument_id, 'instrument'),
   };
 }
 
@@ -132,11 +136,11 @@ export class BotsFeed {
       'Bot registered. Start it when ready.',
     );
 
-  startBot = (id: number) =>
+  startBot = (id: number, instrumentId: string) =>
     this.command(
       'POST',
       `/bots/${id}/start`,
-      null,
+      { instrument_id: instrumentId },
       'Start requested. The status updates when the bot runner reports.',
     );
 

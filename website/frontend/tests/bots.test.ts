@@ -78,6 +78,7 @@ test('bots decode from the backend wire format', () => {
         status_reason: 'callback timed out',
         status_at: AT,
         desired: 'running',
+        instrument_id: 'QCX-EUR',
       }),
     ],
   });
@@ -89,6 +90,7 @@ test('bots decode from the backend wire format', () => {
     status: 'failed',
     statusReason: 'callback timed out',
     statusAt: Date.parse(AT),
+    instrumentId: 'QCX-EUR',
   });
   assert.throws(() => decodeBots({ data: [wireBot({ status: 'paused' })] }));
   assert.throws(() => decodeBots({ data: [wireBot({ desired: 'maybe' })] }));
@@ -142,7 +144,7 @@ test('commands post to the backend and refresh the list', async () => {
     name: 'maker',
     source: 'class Maker: pass\n',
   });
-  assert.equal((await h.feed.startBot(1)).kind, 'accepted');
+  assert.equal((await h.feed.startBot(1, 'QC-EUR')).kind, 'accepted');
   assert.equal((await h.feed.stopBot(1)).kind, 'accepted');
   await h.settle();
   const posts = h.calls.filter((call) => call.method === 'POST');
@@ -150,6 +152,7 @@ test('commands post to the backend and refresh the list', async () => {
     posts.map((call) => call.path),
     ['/bots', '/bots/1/start', '/bots/1/stop'],
   );
+  assert.deepEqual(posts[1]?.body, { instrument_id: 'QC-EUR' });
   // Each command is followed by a fresh GET of the list.
   assert.equal(h.calls.filter((call) => call.method === 'GET').length, 4);
 });
@@ -175,9 +178,9 @@ test('backend error codes become participant messages', async () => {
     kind: 'rejected',
     message: 'The strategy is not valid Python. Line 2: invalid syntax',
   });
-  assert.match((await h.feed.startBot(1)).message, /Stop it first/);
+  assert.match((await h.feed.startBot(1, 'QC-EUR')).message, /Stop it first/);
   assert.match((await h.feed.stopBot(1)).message, /Try again/);
-  assert.equal((await h.feed.startBot(2)).kind, 'unresolved');
+  assert.equal((await h.feed.startBot(2, 'QC-EUR')).kind, 'unresolved');
 });
 
 test('a failed poll keeps a list already shown, else shows unavailable', async () => {
@@ -237,6 +240,7 @@ test('a pending start with no report becomes "waiting for the bot runner"', () =
     status: 'starting',
     statusReason: null,
     statusAt: 0,
+    instrumentId: 'QC-EUR',
   };
   assert.equal(statusLabel(bot, OVERDUE_MS), 'Starting…');
   assert.equal(statusLabel(bot, OVERDUE_MS + 1), 'Waiting for the bot runner…');
@@ -252,8 +256,8 @@ test('the mock registry keeps one running bot per account', async () => {
   assert.equal((await bots.register('a', 'x = 1')).kind, 'accepted');
   assert.equal((await bots.register('b', 'x = 1')).kind, 'accepted');
   assert.equal((await bots.register('a', 'x = 1')).kind, 'rejected');
-  assert.equal((await bots.start(1)).kind, 'accepted');
-  assert.equal((await bots.start(2)).kind, 'rejected');
+  assert.equal((await bots.start(1, 'QC-EUR')).kind, 'accepted');
+  assert.equal((await bots.start(2, 'QC-EUR')).kind, 'rejected');
   const view = bots.getView();
   assert.equal(view.status === 'ready' && view.bots[0]?.status, 'starting');
   await bots.stop(1);
@@ -262,7 +266,7 @@ test('the mock registry keeps one running bot per account', async () => {
     stopped.status === 'ready' && stopped.bots[0]?.status,
     'stopping',
   );
-  assert.equal((await bots.start(2)).kind, 'accepted');
+  assert.equal((await bots.start(2, 'QC-EUR')).kind, 'accepted');
 });
 
 test('delete sends DELETE and maps the backend refusals', async () => {
@@ -297,7 +301,7 @@ test('the mock keeps at most ten bots and deletes only stopped ones', async () =
       'accepted',
     );
   assert.match((await bots.register('extra', 'x = 1')).message, /at most 10/);
-  await bots.start(1);
+  await bots.start(1, 'QC-EUR');
   assert.match((await bots.delete(1)).message, /Stop the bot/);
   assert.equal((await bots.delete(2)).kind, 'accepted');
   assert.equal((await bots.register('extra', 'x = 1')).kind, 'accepted');
