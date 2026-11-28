@@ -53,6 +53,18 @@ The website consumes published exchange data rather than importing exchange
 internals or reading its database. The exchange never imports the website.
 There is no shared ORM/domain library or service framework in this scaffold.
 
+## Inter-service communication
+
+Decided 2026-11-27: the exchange is an isolated service reachable only through
+its public network API (REST commands and queries, WebSocket observations). It
+connects to no message broker or shared infrastructure, and every client —
+browsers, the website backend, bot engines — uses that same API, so
+authentication, limits and validation have one owner and bots gain no private
+path. The backend and engines hold narrow credentials for
+[bot session grants](/authentication.md) rather than participant tokens. Services other than the exchange (website backend, bot
+engines) communicate with each other through Redis; see
+[bot runner](/bot-runner.md) for the backend-to-engine commands.
+
 ## Reversibility and information hiding
 
 Each application owns its eventual dependencies, tests, and build configuration.

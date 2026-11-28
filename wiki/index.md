@@ -9,7 +9,7 @@ Project scope, development priorities, and requirements maintained here; the REA
 ## Project knowledge
 
 - [Public interfaces](public-interfaces.md) — Experimental exchange/website contracts, public types, and current status.
-- [Authentication](authentication.md) — Implemented API-token branch, remaining trading integration, and possible later email delivery.
+- [Authentication](authentication.md) — Implemented API-token branch, bot session grants, remaining trading integration, and possible later email delivery.
 - [Funded trading slice](trading-slice.md) — Funding/reservation/settlement rules, REST operations, and live WebSocket scope.
 - [Development setup](development.md) — Exchange/backend startup, current versions, checks, containers, and planned VM deployment.
 - [Visual overview](overview.html) — Dark visual document with module interactions and the first vertical slice.
@@ -17,6 +17,7 @@ Project scope, development priorities, and requirements maintained here; the REA
 - [Project scope](project-scope.md) — Purpose, public/private boundaries, conceptual responsibilities, and current status.
 - [Development priorities](development-priorities.md) — First in-memory trading slice, restart scope, and unresolved rules.
 - [Exchange and bots](exchange-and-bots.md) — Coinbase technical reference, fictional assets, API expectations, and bot rules.
+- [Bot runner](bot-runner.md) — Strategy/transport/host/session/engine layers, strategy contract, session resync and retry-safe orders, engine run by Redis commands.
 - [Exchange tradeoffs](exchange-tradeoffs.md) — Original realism/complexity recommendations; accepted rules live in development priorities.
 - [Coinbase reference comparison](coinbase-reference.md) — Adopted behavioral alignment, authentication exception, and evidence limits.
 - [Architecture principles](architecture-principles.md) — Agreed public boundaries and principles for independent change.

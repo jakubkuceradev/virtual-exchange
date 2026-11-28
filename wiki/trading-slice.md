@@ -64,7 +64,8 @@ handlers to coordinate reserve/match/settle steps. See
 Trading/query scope, read/trade permission mapping, foreign-resource errors,
 client-ID reconciliation and retry behavior, and query history/pagination need
 agreement. Concrete endpoint shapes will follow the agreed behavior and
-[Coinbase reference](/coinbase-reference.md).
+[Coinbase reference](/coinbase-reference.md). Order records may also need the
+bot run that placed them; see [bot session grants](/authentication.md).
 
 Persistence, website integration, and rankings remain outside this
 slice. See [development priorities](/development-priorities.md) and

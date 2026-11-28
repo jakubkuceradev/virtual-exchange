@@ -1,5 +1,18 @@
 # Wiki Update Log
 
+## 2026-11-28
+
+* **Strategy workers**: Decided the engine never imports or runs strategy code; each bot's strategy runs in its own worker process behind `SubprocessHost` (JSON lines over pipes, empty environment, per-call deadline, killed on failure, no auto-restart). `InProcessHost` remains for `bot-runner run`, tests and inside workers. Workers share the engine's OS user, so the sandbox is still required for untrusted code.
+
+* **Bot runner engine**: Renamed the per-bot runtime to `Session` and added an `Engine` that runs one session per bot from a per-engine Redis stream (read whole on start, latest command per bot wins, no consumer group). Start commands carry the strategy's source; the engine imports the single concrete `BaseStrategy` subclass it defines. Tokens come from a per-account token directory until bot session grants exist. Stream retention and reporting session state to the backend remain open.
+
+## 2026-11-27
+
+* **Bot runner**: Added the `bot-runner` package and [its concept](/bot-runner.md). Strategies are only author code (callbacks returning `Place`/`Cancel`/`CancelAll` actions over a read-only context), wrapped by a separate engine that owns the connection, book/account resync, gap and heartbeat checks, reconnects, paced retry-safe order execution and cancel-on-exit, because strategies will be user-submitted. Layers: `strategy`, `transport`, `host`, `engine`. Recorded measured per-process costs; the sandboxed host remains open.
+* **Bot runner deployment**: Decided one engine process runs an engine per bot with per-bot configuration; the bot registry belongs to the website backend and its database, with no manifest file; the backend sends the engine start/stop commands per bot rather than the engine reading the registry. Commands travel through Redis (chosen over Kafka as lighter); the Redis mechanism, payload and token handling remain open.
+* **Inter-service communication**: Decided the exchange is isolated and reachable only through its REST/WebSocket API, used by browsers, backend and bots alike; other services (backend, engines) communicate through Redis.
+* **Bot session grants**: Decided platform-run bots never use their owner's token. The backend obtains a signed bot grant from the exchange and sends it via Redis; the engine redeems it with its own credential for a session token. Revocation across restarts, grant renewal, key rotation and run-tagged orders remain open.
+
 ## 2026-11-07
 
 * **Deployment target**: Planned GHCR-published ARM64 images (exchange, website with same-origin API/WebSocket forwarding, website backend) run by Compose on the shared VM behind Caddy and Cloudflare. `main` pushes publish `:main`; manual runs publish branch tags for test deploys. VM pulls stay manual.
