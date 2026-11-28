@@ -153,7 +153,8 @@ requote on a move or age) and 15 directional takers (`fleet/strategies/taker.py`
 momentum or mean reversion on fast/slow averages of the followed mid,
 immediate-or-cancel orders through the followed best price, position cap,
 cooldown), each on its own unlimited-funding account (`mm-01`..`mm-15`,
-`tk-01`..`tk-15`) on the BTC-SIM exchange. Both trade only while following
+`tk-01`..`tk-15`) on QCX-EUR (the file's `instrument_id`; a bot entry may
+name another). Both trade only while following
 Hyperliquid; on the exchange's own book the makers leave their quotes and the
 takers pause.
 

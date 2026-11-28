@@ -1,5 +1,9 @@
 # Wiki Update Log
 
+## 2026-11-29
+
+* **One exchange for participants and operator bots (dev stack)**: Merged the multi-instrument exchange and website into `integrate/multi-instrument-bots` with the multi-instrument bot runner. The dev exchange lists QC-EUR and QCX-EUR (configuration version 2); the separate `api-btc` BTC-SIM exchange is gone, and the operators engine and fleet trade QCX-EUR on the main exchange. `dev/operator-bot.sh` sends `instrument_id` (default QCX-EUR). Stores from the single-instrument exchange are refused, so the stack starts from `dc down -v`.
+
 ## 2026-11-28
 
 * **Bot runner on several instruments**: A session subscribes to its instrument's `book:<id>`/`trades:<id>` channels and keeps only the account's orders and fills on that instrument (also in the account snapshot), so a bot never cancels its owner's orders on another market. The fleet file names the operator fleet's market (`instrument_id = "QCX-EUR"`) and the launcher sends it.

@@ -85,16 +85,16 @@ default stack and the CI container check are unchanged:
   `bob` and the observer, `auth.json`, `trading.json`, and
   `.secrets/bot-tokens/<account_id>` for the engine. The steps (init both
   stores once, then `up`) are at the top of `compose.dev.yaml`.
-- The dev stack also runs a second exchange, `api-btc` (instrument `BTC-SIM`,
-  BTC/USD, port 8002, the same participant tokens plus the operator account
-  `mm-1` and the fleet accounts `mm-01`..`mm-15`, `tk-01`..`tk-15`, all with
-  unlimited funding), the `bot-runner-operators` engine
-  (`ENGINE_ID=operators`) whose bots follow Hyperliquid, and `bot-launcher`, a
-  one-shot `bot-runner launch` of `bot-runner/fleet/operators.toml` (mounted
-  read-only) on every `up`. Until operator bots
-  are managed in the website registry, `dev/operator-bot.sh start mm-1
-  bot-runner/examples/follow_maker.py` starts one through the backend's Redis
-  user, as the backend would.
+- The dev exchange lists `QC-EUR` and `QCX-EUR` (configuration version 2).
+  `alice` and `bob` start with EUR, QC and QCX; the operator account `mm-1`
+  and the fleet accounts `mm-01`..`mm-15`, `tk-01`..`tk-15` have unlimited
+  funding. The dev stack also runs the `bot-runner-operators` engine
+  (`ENGINE_ID=operators`) against that exchange, whose bots follow
+  Hyperliquid, and `bot-launcher`, a one-shot `bot-runner launch` of
+  `bot-runner/fleet/operators.toml` (mounted read-only, fleet on `QCX-EUR`) on
+  every `up`. Until operator bots are managed in the website registry,
+  `dev/operator-bot.sh start mm-1 bot-runner/examples/follow_maker.py` starts
+  one on `QCX-EUR` through the backend's Redis user, as the backend would.
 
 A real deployment supplies its own secrets with restrictive permissions and
 adds an ACL user per additional engine ID.

@@ -1,23 +1,25 @@
 #!/bin/sh
-# Start or stop an operator bot on the `operators` engine (BTC-SIM), local
-# stack only, until operator bots are managed in the website registry.
+# Start or stop an operator bot on the `operators` engine, local stack only,
+# until operator bots are managed in the website registry.
 #
 #   sh dev/operator-bot.sh start <account_id> <strategy.py> [bot_run_id]
 #   sh dev/operator-bot.sh stop <bot_run_id>
 #
-# The run ID defaults to "op-<account_id>". Writes the command as the
-# backend's Redis user, exactly as the website backend would.
+# The run ID defaults to "op-<account_id>"; the bot trades INSTRUMENT_ID
+# (default QCX-EUR). Writes the command as the backend's Redis user, exactly
+# as the website backend would.
 set -eu
 
 dc="docker compose -f compose.yaml -f compose.dev.yaml --profile bots"
 case "${1:-}" in
 start)
-    account=$2 strategy=$3 run_id=${4:-op-$2}
-    command=$(uv run -q --project bot-runner --locked python - "$run_id" "$account" "$strategy" <<'PY'
+    account=$2 strategy=$3 run_id=${4:-op-$2} instrument=${INSTRUMENT_ID:-QCX-EUR}
+    command=$(uv run -q --project bot-runner --locked python - "$run_id" "$account" "$strategy" "$instrument" <<'PY'
 import json, pathlib, sys
-run_id, account, path = sys.argv[1:]
+run_id, account, path, instrument = sys.argv[1:]
 source = pathlib.Path(path).read_text(encoding="utf-8")
 print(json.dumps({"type": "start", "bot_run_id": run_id, "account_id": account,
+                  "instrument_id": instrument,
                   "strategy": {"id": pathlib.Path(path).stem, "name": pathlib.Path(path).stem,
                                "source": source}}))
 PY

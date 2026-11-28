@@ -1,14 +1,14 @@
-# Local full stack with bots: the exchange with trading accounts, the website
-# backend with its store and Redis, the bot engine, and a second exchange
-# (BTC-SIM) whose operator bots follow Hyperliquid. Configuration comes from
-# .secrets/, created by dev/secrets.sh. From the repository root:
+# Local full stack with bots: one exchange listing QC-EUR and QCX-EUR, the
+# website backend with its store and Redis, the participants' bot engine, and
+# the operator engine whose fleet quotes QCX-EUR following Hyperliquid.
+# Configuration comes from .secrets/, created by dev/secrets.sh. From the
+# repository root:
 #
 #   sh dev/secrets.sh
 #   alias dc='docker compose -f compose.yaml -f compose.dev.yaml --profile bots'
 #   dc build
 #   dc run --rm --no-deps api python -m virtual_exchange.admin init-store
 #   dc run --rm --no-deps website-backend python -m pqc_website.admin init-store
-#   dc run --rm --no-deps api-btc python -m virtual_exchange.admin init-store
 #   dc up
 #
 # `dc up` also starts the operator fleet in bot-runner/fleet/operators.toml
@@ -17,6 +17,7 @@
 #
 # Then open http://127.0.0.1:8080 and connect with .secrets/exchange/alice.token.
 # `dc down -v` removes the stores; run both init-store commands again after it.
+# Stores from before the multi-instrument exchange are refused: remove them so.
 
 services:
   api:
@@ -45,26 +46,13 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
-  # The simulated BTC market: its own exchange, quoted by operator bots that
-  # follow Hyperliquid (data service) and fall back to this exchange's book.
-  api-btc:
-    build: ./exchange
-    environment:
-      EXCHANGE_AUTH_CONFIG: /run/exchange/auth.json
-      EXCHANGE_TRADING_CONFIG: /run/exchange/trading.json
-    volumes:
-      - exchange-btc-state:/var/lib/virtual-exchange
-      - ./.secrets/exchange-btc/auth.json:/run/exchange/auth.json:ro
-      - ./.secrets/exchange-btc/trading.json:/run/exchange/trading.json:ro
-    ports:
-      - "127.0.0.1:${BTC_PORT:-8002}:8000"
-    restart: unless-stopped
-
+  # Operator bots: they follow Hyperliquid (data service) and fall back to
+  # the exchange's own book; each names its market in its start command.
   bot-runner-operators:
     build: ./bot-runner
     profiles: [bots]
     environment:
-      EXCHANGE_URL: http://api-btc:8000
+      EXCHANGE_URL: http://api:8000
       REDIS_URL: redis://engine-operators@redis:6379/0
       REDIS_PASSWORD_FILE: /run/secrets/redis-operators-password
       ENGINE_ID: operators
@@ -76,7 +64,7 @@ services:
     secrets: [redis-operators-password]
     networks: [default, bus]
     depends_on:
-      api-btc:
+      api:
         condition: service_healthy
       redis:
         condition: service_healthy
@@ -108,4 +96,3 @@ secrets:
 
 volumes:
   website-state:
-  exchange-btc-state:

@@ -216,7 +216,7 @@ one-shot launcher run whenever the application starts. It writes a start
 command per bot (run ID `fleet:<name>`, one account per bot) with the bot's
 parameters appended to the strategy source as `PARAMS`, and stops fleet bots
 no longer in the file; identical repeated starts are ignored by the engine.
-The first fleet is 15 market makers and 15 directional takers on BTC-SIM,
+The first fleet is 15 market makers and 15 directional takers on QCX-EUR,
 following Hyperliquid with parameters generated once and edited by hand
 (`bot-runner/README.md`). Accounts are unlimited-funding operator accounts, so
 the bots are excluded from rankings. Managing operator bots from the website
