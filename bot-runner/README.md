@@ -1,0 +1,117 @@
+# bot-runner
+
+Strategies and the runtime that trades them on the Virtual Exchange. A strategy
+only implements callbacks and returns actions; an engine around it owns the
+connection, synchronisation, reconnects, retry-safe order submission and
+request pacing. Strategy code never sees the token or the connection.
+
+```python
+from bot_runner.strategy import BaseStrategy, Place, Side
+
+
+class Bot(BaseStrategy):
+    def on_ob_change(self, book, ctx):  # coalesced book changes
+        ...
+
+    def on_trade(self, trade, ctx):  # public trades
+        ...
+
+    def on_order(self, order, ctx):  # own order updates
+        if not ctx.open_orders and ctx.book.mid is not None:
+            bid = ctx.instrument.align_price(ctx.book.mid - 1, Side.BUY)
+            return Place(Side.BUY, bid, ctx.instrument.quantity_increment)
+```
+
+Callbacks return a `Place`, `Cancel` or `CancelAll`, a list of them, or `None`.
+Optional callbacks: `on_start`, `on_fill`, `on_timer` (set `timer_interval`)
+and `on_reject`. Every callback gets a read-only `Context`: `book`,
+`open_orders`, `pending`, `balances`, `instrument`, `account_id` and `now`.
+
+## Layers
+
+| Package | Role | Depends on |
+| --- | --- | --- |
+| `bot_runner.strategy` | What strategy authors import: `BaseStrategy`, `Context`, `Book`, actions, records. Pure, no I/O. | — |
+| `bot_runner.transport` | Exchange REST client and WebSocket protocol (fragments, sequences, close codes). | strategy |
+| `bot_runner.host` | Boundary a session calls a strategy through: `StrategyHost`, events, `SubprocessHost` (worker process, JSON over pipes), `InProcessHost`, strategy loader. | strategy |
+| `bot_runner.session` | One bot trading one account: `Session`, its mutable book, `SessionConfig` (rate limit, cancel-on-exit), credential providers. | all above |
+| `bot_runner.engine` | Runs one session per bot as the website backend commands through Redis: `Engine`, commands, command source. | all above |
+
+```
+engine process                              worker process (one per bot)
+Session ─▶ SubprocessHost ══ pipe ══▶  worker loop ─▶ InProcessHost ─▶ strategy
+```
+
+The engine runs every strategy in its own worker process
+(`python -I -m bot_runner.host.worker`, empty environment, fresh directory) and
+never imports strategy code itself. Each callback is one JSON request and reply
+with a deadline; a worker that is too slow, crashes or breaks the protocol is
+killed and stops only its bot. The worker runs as the engine's OS user, so it is
+not yet a sandbox: a sandbox (separate user, nsjail, container) must wrap the
+worker command before untrusted strategies run. `InProcessHost` is for trusted
+code: `bot-runner run`, tests, and inside each worker.
+
+## Running one bot
+
+```sh
+uv sync
+EXCHANGE_URL=http://127.0.0.1:8000 BOT_TOKEN_FILE=/private/bot.token \
+  uv run bot-runner run --path examples market_maker:MarketMaker
+```
+
+| Variable | Meaning |
+| --- | --- |
+| `EXCHANGE_URL` | REST base URL; the WebSocket is `<base>/ws` (`https://site/exchange` works) |
+| `BOT_TOKEN` / `BOT_TOKEN_FILE` | Bearer token with `read` and `trade` |
+| `INSTRUMENT_ID` | Optional; refuse to start if the exchange lists another instrument |
+| `LOG_LEVEL` | `INFO` by default |
+
+SIGINT/SIGTERM stop the session and cancel its open orders (`cancel_on_exit`).
+The strategy runs in this process, so debuggers and tracebacks work directly.
+Add `--subprocess` (and optionally `--callback-timeout SECONDS`, default 1) to
+run it in a worker exactly as the engine will, which catches strategies that
+depend on object identity or take too long. A strategy run that way can import
+only installed packages, not other files next to it.
+
+## Running the engine
+
+```sh
+EXCHANGE_URL=http://exchange:8000 REDIS_URL=redis://redis:6379/0 \
+BOT_TOKENS_DIR=/private/tokens uv run bot-runner engine
+```
+
+The engine reads the Redis stream `bot-runner:<ENGINE_ID>:commands` (default
+`ENGINE_ID` is `default`). Each entry has one field, `command`, holding JSON:
+
+```json
+{"type": "start", "bot_run_id": "r1", "account_id": "a1", "instrument_id": "ABC-USD",
+ "strategy": {"id": "s1", "name": "Market maker", "source": "<the .py file's text>"}}
+{"type": "stop", "bot_run_id": "r1"}
+```
+
+- On start the engine reads the whole stream and runs the bots whose latest
+  command is a start; afterwards it applies new entries in order.
+- A repeated identical start is ignored; a start with different code, account or
+  instrument restarts the bot. A failing bot stops alone until the next start.
+- Each bot's worker writes the source to its own directory and imports it; the
+  strategy class is the one concrete `BaseStrategy` subclass defined in the
+  file, and none or several are refused.
+- Until bot session grants exist, each account's token is read from
+  `BOT_TOKENS_DIR/<account_id>`; commands carry no secrets.
+
+| Variable | Meaning |
+| --- | --- |
+| `REDIS_URL` | Redis connection URL |
+| `BOT_TOKENS_DIR` | Directory with one token file per account ID |
+| `ENGINE_ID` | Optional; selects the command stream |
+| `CALLBACK_TIMEOUT` | Optional; seconds a strategy may take per callback (default 1) |
+
+SIGINT/SIGTERM stop every session, each cancelling its open orders.
+Behaviour and guarantees: [wiki/bot-runner.md](../wiki/bot-runner.md).
+
+## Checks
+
+```sh
+uv run --locked ruff check . && uv run --locked ruff format --check .
+uv run --locked pytest
+```

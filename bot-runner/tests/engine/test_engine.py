@@ -1,0 +1,292 @@
+"""The engine: commands, worker-backed session lifecycle, Redis source."""
+
+import asyncio
+import json
+import logging
+
+import fakeredis
+import pytest
+
+from bot_runner.engine import (
+    Engine,
+    EngineConfig,
+    InvalidCommand,
+    RedisCommands,
+    StartBot,
+    StopBot,
+    StrategySource,
+    parse_command,
+)
+from bot_runner.session import CredentialError, StaticToken
+from bot_runner.transport import StreamRejected
+
+BOT = """
+from bot_runner.strategy import BaseStrategy
+
+
+class Helper(BaseStrategy):  # abstract: callbacks missing
+    pass
+
+
+class Bot(Helper):
+    def on_ob_change(self, book, ctx):
+        return None
+
+    def on_trade(self, trade, ctx):
+        return None
+
+    def on_order(self, order, ctx):
+        return None
+"""
+OTHER_BOT = BOT.replace("class Bot(", "class OtherBot(")
+
+
+def source(code=BOT, strategy_id="s1"):
+    return StrategySource(strategy_id, "Test bot", code)
+
+
+def start(run_id, code=BOT, account="acct", instrument=None):
+    return StartBot(run_id, account, source(code), instrument)
+
+
+# ---- Commands ----------------------------------------------------------------
+
+
+def test_commands_parse_and_malformed_ones_are_refused():
+    raw = {
+        "type": "start",
+        "bot_run_id": "r1",
+        "account_id": "a1",
+        "strategy": {"id": "s1", "name": "MM", "source": BOT},
+    }
+    assert parse_command({"command": json.dumps(raw)}) == StartBot(
+        "r1", "a1", StrategySource("s1", "MM", BOT)
+    )
+    assert parse_command({"command": '{"type": "stop", "bot_run_id": "r1"}'}) == (
+        StopBot("r1")
+    )
+    for bad in (
+        {},
+        {"command": "not json"},
+        {"command": '{"type": "pause", "bot_run_id": "r1"}'},
+        {"command": '{"type": "stop", "bot_run_id": ""}'},
+        {"command": json.dumps(raw | {"strategy": {"id": "s1"}})},
+        {"command": json.dumps(raw | {"instrument_id": 5})},
+    ):
+        with pytest.raises(InvalidCommand):
+            parse_command(bad)
+
+
+# ---- Engine lifecycle --------------------------------------------------------
+# Real worker processes; sessions are stand-ins, so no exchange is needed.
+
+
+class Commands:
+    """An in-memory command source: a fixed backlog, then a queue."""
+
+    def __init__(self, backlog=()) -> None:
+        self._backlog = list(backlog)
+        self.queue: asyncio.Queue = asyncio.Queue()
+
+    async def backlog(self):
+        return self._backlog
+
+    async def follow(self):
+        while True:
+            yield await self.queue.get()
+
+
+class FakeSession:
+    """Stands in for a Session: runs until stopped, or fails on request."""
+
+    def __init__(self, command, fail_with=None) -> None:
+        self.command = command
+        self.fail_with = fail_with
+        self.stopped = asyncio.Event()
+
+    def stop(self) -> None:
+        self.stopped.set()
+
+    async def run_async(self) -> None:
+        if self.fail_with is not None:
+            raise self.fail_with
+        await self.stopped.wait()
+
+
+class RecordingEngine(Engine):
+    def __init__(self, commands, fail=None, credentials=None) -> None:
+        config = EngineConfig("http://x", "redis://x")
+        super().__init__(
+            config,
+            commands,
+            credentials=credentials or (lambda command: StaticToken("t")),
+        )
+        self.created: list[FakeSession] = []
+        self.hosts = []
+        self.fail = fail or {}
+
+    def create_host(self, command):
+        host = super().create_host(command)
+        self.hosts.append(host)
+        return host
+
+    def workers_exited(self) -> bool:
+        return all(h._process.returncode is not None for h in self.hosts)
+
+    def create_session(self, command, host, credentials):
+        session = FakeSession(command, self.fail.get(command.bot_run_id))
+        self.created.append(session)
+        return session
+
+
+async def until(predicate, timeout=5.0):
+    async with asyncio.timeout(timeout):
+        while not predicate():
+            await asyncio.sleep(0.01)
+
+
+async def with_engine(engine, scenario):
+    runner = asyncio.create_task(engine.run_async())
+    try:
+        await scenario()
+    finally:
+        engine.stop()
+        await asyncio.wait_for(runner, 5)
+
+
+def test_backlog_keeps_the_latest_command_per_bot():
+    commands = Commands(
+        [start("r1"), start("r2"), StopBot("r1"), start("r3", code="x = 1\n")]
+    )
+    engine = RecordingEngine(commands)
+
+    async def scenario():
+        # r2's worker, then r3's, which refuses code without a strategy and exits.
+        def r3_refused():
+            if len(engine.hosts) < 2 or engine.hosts[1]._process is None:
+                return False
+            return engine.hosts[1]._process.returncode is not None
+
+        await until(r3_refused)
+        assert set(engine.running) == {"r2"}  # r1 stopped, r3 has no strategy
+        assert [s.command.bot_run_id for s in engine.created] == ["r2"]
+        assert engine.hosts[0].strategy_class == "Bot"
+
+    asyncio.run(with_engine(engine, scenario))
+    assert all(s.stopped.is_set() for s in engine.created)  # stopped on exit
+    assert engine.workers_exited()
+
+
+def test_start_repeat_restart_and_stop():
+    commands = Commands()
+    engine = RecordingEngine(commands)
+
+    async def scenario():
+        commands.queue.put_nowait(start("r1"))
+        await until(lambda: "r1" in engine.running)
+        commands.queue.put_nowait(start("r1"))  # identical: ignored
+        commands.queue.put_nowait(start("r1", code=OTHER_BOT))  # new code: restart
+        await until(lambda: len(engine.created) == 2)
+        first, second = engine.created
+        assert first.stopped.is_set() and not second.stopped.is_set()
+        assert engine.running["r1"].session is second
+        commands.queue.put_nowait(StopBot("r1"))
+        commands.queue.put_nowait(StopBot("unknown"))  # harmless
+        await until(lambda: not engine.running)
+        assert second.stopped.is_set()
+
+    asyncio.run(with_engine(engine, scenario))
+    assert len(engine.created) == 2
+    assert [h.strategy_class for h in engine.hosts] == ["Bot", "OtherBot"]
+    assert engine.workers_exited()
+
+
+def test_a_failing_session_stops_only_its_own_bot(caplog):
+    commands = Commands([start("bad"), start("good")])
+    engine = RecordingEngine(
+        commands, fail={"bad": StreamRejected(4401, "invalid_token")}
+    )
+
+    async def scenario():
+        await until(lambda: len(engine.created) == 2 and "bad" not in engine.running)
+        assert set(engine.running) == {"good"}
+
+    with caplog.at_level(logging.ERROR, "bot_runner.engine"):
+        asyncio.run(with_engine(engine, scenario))
+    assert "bot run bad stopped" in caplog.text
+    assert engine.workers_exited()  # the failed bot's worker too
+
+
+def test_missing_credentials_keep_a_bot_from_starting(caplog):
+    def credentials(command):
+        if command.account_id == "nobody":
+            raise CredentialError("no token for account nobody")
+        return StaticToken("t")
+
+    commands = Commands([start("r1", account="nobody"), start("r2")])
+    engine = RecordingEngine(commands, credentials=credentials)
+
+    async def scenario():
+        await until(lambda: "r2" in engine.running)
+        assert "r1" not in engine.running
+
+    with caplog.at_level(logging.ERROR, "bot_runner.engine"):
+        asyncio.run(with_engine(engine, scenario))
+    assert "no token for account nobody" in caplog.text
+    assert len(engine.hosts) == 1  # no worker was spawned for r1
+
+
+def test_shutdown_waits_for_a_bot_that_was_already_stopping():
+    commands = Commands()
+    engine = RecordingEngine(commands)
+    finished = []
+
+    class SlowStop(FakeSession):
+        async def run_async(self):
+            await self.stopped.wait()
+            await asyncio.sleep(0.2)  # e.g. cancel-on-exit in progress
+            finished.append(self.command.bot_run_id)
+
+    engine.create_session = lambda command, host, credentials: (
+        engine.created.append(SlowStop(command)) or engine.created[-1]
+    )
+
+    async def scenario():
+        commands.queue.put_nowait(start("r1"))
+        await until(lambda: "r1" in engine.running)
+        commands.queue.put_nowait(StopBot("r1"))
+        await until(lambda: "r1" not in engine.running)
+        # The engine stops while r1 is still finishing its stop.
+
+    asyncio.run(with_engine(engine, scenario))
+    assert finished == ["r1"]
+
+
+# ---- Redis source ------------------------------------------------------------
+
+
+def test_redis_source_reads_the_backlog_then_follows(caplog):
+    key = "bot-runner:test:commands"
+
+    async def scenario():
+        redis = fakeredis.FakeAsyncRedis()
+        await redis.xadd(
+            key, {"command": json.dumps({"type": "stop", "bot_run_id": "a"})}
+        )
+        await redis.xadd(key, {"command": "garbage"})
+        source = RedisCommands(redis, key, block_ms=50)
+        assert await source.backlog() == [StopBot("a")]
+
+        follow = source.follow()
+        await redis.xadd(
+            key, {"command": json.dumps({"type": "stop", "bot_run_id": "b"})}
+        )
+        assert await asyncio.wait_for(anext(follow), 5) == StopBot("b")
+        await follow.aclose()
+
+        # A new reader starts from the beginning of the stream again.
+        assert await RedisCommands(redis, key).backlog() == [StopBot("a"), StopBot("b")]
+
+    with caplog.at_level(logging.ERROR, "bot_runner.engine.commands"):
+        asyncio.run(scenario())
+    assert "skipping stream entry" in caplog.text
