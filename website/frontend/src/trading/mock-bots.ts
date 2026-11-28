@@ -2,9 +2,10 @@
  * @mock-backend Simulated bot registry and bot runner for the mock build.
  * A start is reported `running` after a short delay and a stop `stopped`;
  * strategy files stay in memory and never run. Mirrors the website backend's
- * rules: unique names per account and at most one bot wanted running.
+ * rules: at most 10 bots with unique names, one wanted running, and only
+ * stopped bots can be deleted.
  */
-import { MAX_SOURCE_BYTES, pending } from '../bots-format.ts';
+import { MAX_BOTS, MAX_SOURCE_BYTES, pending } from '../bots-format.ts';
 import type { Bot, BotsView, Outcome } from './types.ts';
 
 const START_DELAY_MS = 1500;
@@ -44,6 +45,8 @@ export class MockBots {
   getView = () => this.view;
 
   register = async (name: string, source: string): Promise<Outcome> => {
+    if (this.bots.length >= MAX_BOTS)
+      return rejected('You can keep at most 10 bots. Delete one first.');
     const trimmed = name.trim();
     if (!trimmed || trimmed.length > 64)
       return rejected('Use a name of 1 to 64 printable characters.');
@@ -101,6 +104,15 @@ export class MockBots {
       message:
         'Stop requested. The status updates when the bot runner reports.',
     };
+  };
+
+  delete = async (id: number): Promise<Outcome> => {
+    const bot = this.bots.find((item) => item.id === id);
+    if (!bot) return rejected('This bot no longer exists.');
+    if (bot.desired === 'running')
+      return rejected('Stop the bot before deleting it.');
+    this.update(this.bots.filter((item) => item.id !== id));
+    return { kind: 'accepted', message: 'Bot deleted.' };
   };
 
   /** The simulated runner's report; ignored once the user asked otherwise. */

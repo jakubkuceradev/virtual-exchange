@@ -168,9 +168,10 @@ export WEBSITE_BOT_ENGINE_ID=default                                # the defaul
 | Route | Result |
 | --- | --- |
 | GET /bots | caller's bots: `bot_id`, `name`, `created_at`, `script_sha256`, `desired`, `status`, `status_reason`, `status_at` |
-| POST /bots | body `{name, source}`; registers a stopped bot (201). The source is parsed, never run; 422 `invalid_bot_name`, `invalid_strategy` (with `detail`), `strategy_too_large` (256 KiB); 409 `bot_name_taken` |
+| POST /bots | body `{name, source}`; registers a stopped bot (201). The source is parsed, never run; 422 `invalid_bot_name`, `invalid_strategy` (with `detail`), `strategy_too_large` (256 KiB); 409 `bot_name_taken`, `too_many_bots` (an account keeps at most 10) |
 | POST /bots/{id}/start | records `desired: running`, `status: starting`, then sends the start command; 409 `account_busy` while another bot of the account is wanted running |
 | POST /bots/{id}/stop | records `desired: stopped` (`stopping` while alive, else `stopped`), then sends the stop command |
+| DELETE /bots/{id} | removes a bot whose `desired` is `stopped` (204); 409 `bot_running` otherwise. Its strategy file is deleted once no other bot uses it |
 
 All bot routes take the caller's exchange bearer token; another account's bot
 answers 404 `unknown_bot`. If Redis refuses a command the route returns 503

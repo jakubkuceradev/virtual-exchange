@@ -24,6 +24,7 @@ from pqc_website.data_access.bot_registry_store import (
     Bot,
     BotNameTaken,
     BotRegistryStore,
+    BotRunning,
     UnknownBot,
 )
 from pqc_website.data_access.competition_store import CompetitionDataStore
@@ -34,7 +35,7 @@ from pqc_website.exchange_client import (
     IdentityRejected,
 )
 from pqc_website.service import periods
-from pqc_website.service.bot_registry import BotRegistry, InvalidBot
+from pqc_website.service.bot_registry import BotRegistry, InvalidBot, TooManyBots
 from pqc_website.service.competition import Competition, Snapshot, Standings
 from pqc_website.service.periods import Period
 
@@ -214,6 +215,10 @@ def _bot_errors() -> Iterator[None]:
         raise _Error("bot_name_taken", 409) from None
     except AccountBusy:
         raise _Error("account_busy", 409) from None
+    except BotRunning:
+        raise _Error("bot_running", 409) from None
+    except TooManyBots:
+        raise _Error("too_many_bots", 409) from None
     except BotRunnerUnavailable:
         raise _Error("bot_runner_unavailable", 503) from None
 
@@ -480,5 +485,15 @@ def create_app(
         with _bot_errors():
             bot = await registry().stop(account, bot_id, datetime.now(UTC))
         return _bot(bot)
+
+    @app.delete("/bots/{bot_id}", status_code=204)
+    async def delete_bot(
+        bot_id: int, authorization: Annotated[str | None, Header()] = None
+    ) -> Response:
+        """Remove a stopped bot; a running bot must be stopped first."""
+        account = await caller(authorization)
+        with _bot_errors():
+            registry().delete(account, bot_id)
+        return Response(status_code=204)
 
     return app

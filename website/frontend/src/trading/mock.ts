@@ -189,6 +189,7 @@ export function useMockSource(): TradingSource {
       register: mockBots.register,
       start: mockBots.start,
       stop: mockBots.stop,
+      delete: mockBots.delete,
     }),
     [mockBots, botsView],
   );

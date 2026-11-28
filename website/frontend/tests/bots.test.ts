@@ -48,7 +48,8 @@ function harness(reply: (call: Call) => Reply) {
       calls.push(call);
       const answer = reply(call);
       if (answer === 'network') throw new TypeError('network');
-      return new Response(JSON.stringify(answer.body), {
+      const body = answer.status === 204 ? null : JSON.stringify(answer.body);
+      return new Response(body, {
         status: answer.status,
       });
     },
@@ -262,4 +263,42 @@ test('the mock registry keeps one running bot per account', async () => {
     'stopping',
   );
   assert.equal((await bots.start(2)).kind, 'accepted');
+});
+
+test('delete sends DELETE and maps the backend refusals', async () => {
+  const replies: Record<string, Reply> = {
+    '/bots/1': { status: 204, body: null },
+    '/bots/2': { status: 409, body: { error: 'bot_running' } },
+    '/bots': { status: 409, body: { error: 'too_many_bots' } },
+  };
+  const h = harness((call) =>
+    call.method === 'GET' ? list() : (replies[call.path] as Reply),
+  );
+  h.feed.open();
+  h.feed.setToken('alice-token');
+  await h.settle();
+  assert.deepEqual(await h.feed.deleteBot(1), {
+    kind: 'accepted',
+    message: 'Bot deleted.',
+  });
+  assert.equal(
+    h.calls.find((call) => call.path === '/bots/1')?.method,
+    'DELETE',
+  );
+  assert.match((await h.feed.deleteBot(2)).message, /Stop the bot/);
+  assert.match((await h.feed.register('x', 'x = 1')).message, /at most 10/);
+});
+
+test('the mock keeps at most ten bots and deletes only stopped ones', async () => {
+  const bots = new MockBots(false);
+  for (let number = 0; number < 10; number++)
+    assert.equal(
+      (await bots.register(`bot ${number}`, 'x = 1')).kind,
+      'accepted',
+    );
+  assert.match((await bots.register('extra', 'x = 1')).message, /at most 10/);
+  await bots.start(1);
+  assert.match((await bots.delete(1)).message, /Stop the bot/);
+  assert.equal((await bots.delete(2)).kind, 'accepted');
+  assert.equal((await bots.register('extra', 'x = 1')).kind, 'accepted');
 });

@@ -9,12 +9,13 @@ import pytest
 from pqc_website.bot_runner_client import BotRunnerClient, BotRunnerUnavailable
 from pqc_website.data_access.bot_registry_store import (
     BotRegistryStore,
+    BotRunning,
     BotStatus,
     Desired,
     UnknownBot,
 )
 from pqc_website.data_access.database import Database
-from pqc_website.service.bot_registry import BotRegistry, InvalidBot
+from pqc_website.service.bot_registry import BotRegistry, InvalidBot, TooManyBots
 
 pytestmark = pytest.mark.anyio
 
@@ -186,3 +187,44 @@ async def test_malformed_and_foreign_reports_are_skipped(registry, runner, redis
     assert not registry.apply(await anext(reports))
     assert registry.apply(await anext(reports))
     assert registry.bots("alice")[0].status is BotStatus.RUNNING
+
+
+# ---- Limits and deleting ----
+
+
+async def test_an_account_keeps_at_most_ten_bots(registry):
+    for number in range(10):
+        registry.register("alice", f"bot {number}", SOURCE, NOW)
+    with pytest.raises(TooManyBots):
+        registry.register("alice", "one more", SOURCE, NOW)
+    assert len(registry.bots("alice")) == 10
+    registry.register("bob", "first", SOURCE, NOW)  # the limit is per account
+    registry.delete("alice", registry.bots("alice")[0].bot_id)
+    registry.register("alice", "one more", SOURCE, NOW)
+
+
+async def test_a_running_bot_must_be_stopped_before_deleting(registry):
+    bot = registry.register("alice", "maker", SOURCE, NOW)
+    await registry.start("alice", bot.bot_id, NOW)
+    with pytest.raises(BotRunning):
+        registry.delete("alice", bot.bot_id)
+    await registry.stop("alice", bot.bot_id, LATER)
+    registry.delete("alice", bot.bot_id)
+    assert registry.bots("alice") == []
+
+
+async def test_deleting_keeps_a_strategy_file_another_bot_uses(registry, tmp_path):
+    shared = registry.register("alice", "one", SOURCE, NOW)
+    other = registry.register("bob", "two", SOURCE, NOW)
+    script = tmp_path / shared.script_path
+    registry.delete("alice", shared.bot_id)
+    assert script.exists()
+    registry.delete("bob", other.bot_id)
+    assert not script.exists()
+
+
+async def test_another_accounts_bot_cannot_be_deleted(registry):
+    bot = registry.register("alice", "maker", SOURCE, NOW)
+    with pytest.raises(UnknownBot):
+        registry.delete("bob", bot.bot_id)
+    assert len(registry.bots("alice")) == 1

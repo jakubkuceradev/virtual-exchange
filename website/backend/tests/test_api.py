@@ -376,3 +376,41 @@ def test_the_app_applies_bot_runner_reports_in_the_background(tmp_path):
                 break
             client.portal.call(anyio.sleep, 0.01)
         assert current["status"] == "running"
+
+
+def test_a_stopped_bot_is_deleted_and_a_running_one_refused(bots_app):
+    app, _ = bots_app
+    with TestClient(app) as client:
+        bot = client.post(
+            "/bots", headers=ALICE, json={"name": "maker", "source": STRATEGY}
+        ).json()
+        path = f"/bots/{bot['bot_id']}"
+        client.post(f"{path}/start", headers=ALICE)
+        running = client.delete(path, headers=ALICE)
+        assert (running.status_code, running.json()) == (
+            409,
+            {"error": "bot_running"},
+        )
+        assert client.delete(path, headers=CAROL).status_code == 404
+        client.post(f"{path}/stop", headers=ALICE)
+        assert client.delete(path, headers=ALICE).status_code == 204
+        assert client.get("/bots", headers=ALICE).json()["data"] == []
+        assert client.delete(path, headers=ALICE).status_code == 404
+
+
+def test_the_eleventh_bot_is_refused(bots_app):
+    app, _ = bots_app
+    with TestClient(app) as client:
+        for number in range(10):
+            client.post(
+                "/bots",
+                headers=ALICE,
+                json={"name": f"bot {number}", "source": STRATEGY},
+            )
+        refused = client.post(
+            "/bots", headers=ALICE, json={"name": "extra", "source": STRATEGY}
+        )
+        assert (refused.status_code, refused.json()) == (
+            409,
+            {"error": "too_many_bots"},
+        )

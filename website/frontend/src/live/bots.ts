@@ -38,6 +38,8 @@ const MESSAGES: Record<string, string> = {
   strategy_too_large: 'The strategy file is larger than 256 KiB.',
   bot_name_taken: 'You already have a bot with this name.',
   account_busy: 'Another of your bots is running. Stop it first.',
+  bot_running: 'Stop the bot before deleting it.',
+  too_many_bots: 'You can keep at most 10 bots. Delete one first.',
   unknown_bot: 'This bot no longer exists.',
   bot_runner_unavailable:
     'Saved, but the bot runner did not receive it. Try again.',
@@ -124,6 +126,7 @@ export class BotsFeed {
 
   register = (name: string, source: string) =>
     this.command(
+      'POST',
       '/bots',
       { name, source },
       'Bot registered. Start it when ready.',
@@ -131,6 +134,7 @@ export class BotsFeed {
 
   startBot = (id: number) =>
     this.command(
+      'POST',
       `/bots/${id}/start`,
       null,
       'Start requested. The status updates when the bot runner reports.',
@@ -138,12 +142,17 @@ export class BotsFeed {
 
   stopBot = (id: number) =>
     this.command(
+      'POST',
       `/bots/${id}/stop`,
       null,
       'Stop requested. The status updates when the bot runner reports.',
     );
 
+  deleteBot = (id: number) =>
+    this.command('DELETE', `/bots/${id}`, null, 'Bot deleted.');
+
   private async command(
+    method: 'POST' | 'DELETE',
     path: string,
     body: object | null,
     success: string,
@@ -152,7 +161,7 @@ export class BotsFeed {
     if (!token) return { kind: 'rejected', message: SIGNED_OUT };
     let outcome: Outcome;
     try {
-      const response = await this.request('POST', path, token, body);
+      const response = await this.request(method, path, token, body);
       outcome = response.ok
         ? { kind: 'accepted', message: success }
         : { kind: 'rejected', message: await problem(response) };
@@ -170,7 +179,7 @@ export class BotsFeed {
   // ---- Polling ----
 
   private request(
-    method: 'GET' | 'POST',
+    method: 'GET' | 'POST' | 'DELETE',
     path: string,
     token: string,
     body: object | null = null,

@@ -252,6 +252,8 @@ export type Bots = {
   register: (name: string, source: string) => Promise<Outcome>;
   start: (id: number) => Promise<Outcome>;
   stop: (id: number) => Promise<Outcome>;
+  /** Remove a stopped bot. */
+  delete: (id: number) => Promise<Outcome>;
 };
 
 export type TradingSource = {

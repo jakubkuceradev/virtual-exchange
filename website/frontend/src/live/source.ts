@@ -89,6 +89,7 @@ export function useLiveSource(): TradingSource {
       register: botsFeed.register,
       start: botsFeed.startBot,
       stop: botsFeed.stopBot,
+      delete: botsFeed.deleteBot,
     }),
     [botsFeed, botsView],
   );

@@ -1966,6 +1966,10 @@ pre {
 .bots-feedback .inline-feedback:not(:empty) {
   margin: 14px 0 20px;
 }
+.bots-limit {
+  margin-top: 10px;
+  color: var(--text);
+}
 .bots-note {
   margin-top: 14px;
   font-size: 11px;

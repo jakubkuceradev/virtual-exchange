@@ -321,3 +321,51 @@ test('bots register, run one at a time, and follow the runner to running', async
     view.getByRole('button', { name: 'Stop momentum' }),
   ).toBeEnabled();
 });
+
+test('bots are deleted after confirmation and an account keeps at most ten', async ({
+  page,
+}) => {
+  const view = page.locator('[data-view="bots"]');
+  const register = async (name: string) => {
+    await page.setInputFiles('#bot-file', {
+      name: 'strategy.py',
+      mimeType: 'text/x-python',
+      buffer: Buffer.from('x = 1\n'),
+    });
+    await page.fill('#bot-name', name);
+    await view.getByRole('button', { name: /Register bot/ }).click();
+    await expect(view.getByRole('status').first()).toHaveText(
+      'Bot registered. Start it when ready.',
+    );
+  };
+  await page.goto('/#bots');
+
+  // The running sample bot offers no Delete until it is stopped.
+  await expect(
+    view.getByRole('button', { name: 'Delete Spread maker' }),
+  ).toHaveCount(0);
+  await view.getByRole('button', { name: 'Stop Spread maker' }).click();
+  await expect(view.locator('tr', { hasText: 'Spread maker' })).toContainText(
+    'Stopped',
+  );
+  await view.getByRole('button', { name: 'Delete Spread maker' }).click();
+  await view.getByRole('button', { name: 'Keep Spread maker' }).click();
+  await expect(
+    view.getByRole('cell', { name: 'Spread maker', exact: true }),
+  ).toBeVisible();
+  await view.getByRole('button', { name: 'Delete Spread maker' }).click();
+  await view
+    .getByRole('button', { name: 'Confirm deleting Spread maker' })
+    .click();
+  await expect(view.getByRole('status').nth(1)).toHaveText('Bot deleted.');
+  await expect(view.getByText('No bots yet.')).toBeVisible();
+
+  for (let number = 1; number <= 10; number++) await register(`bot ${number}`);
+  await expect(
+    view.getByRole('heading', { level: 2, name: /Bots/ }),
+  ).toContainText('10 / 10');
+  await expect(view.getByText(/the most an account can keep/)).toBeVisible();
+  await expect(
+    view.getByRole('button', { name: /Register bot/ }),
+  ).toBeDisabled();
+});

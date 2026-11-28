@@ -5,6 +5,8 @@ import type { Bot } from './trading/types.ts';
 
 /** A start or stop with no report after this long is shown as waiting. */
 export const OVERDUE_MS = 30_000;
+/** How many bots one account may keep; at most one of them runs. */
+export const MAX_BOTS = 10;
 /** The backend's limit for one strategy file. */
 export const MAX_SOURCE_BYTES = 256 * 1024;
 

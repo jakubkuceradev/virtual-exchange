@@ -1,12 +1,18 @@
 /**
  * Bots view: register a strategy file and start or stop the caller's bots.
  * @implemented-ui Registration form (name and a .py file read in the browser),
- *   the bot table with status, failure reason and start/stop, and the
+ *   the bot table with status, failure reason, start/stop and a confirmed
+ *   delete, the 10-bot limit, and the
  *   signed-out, loading, unavailable and waiting-for-the-runner states.
  */
 import { UnstyledButton } from '@mantine/core';
 import { type FormEvent, useRef, useState } from 'react';
-import { MAX_SOURCE_BYTES, statusLabel, statusTone } from './bots-format.ts';
+import {
+  MAX_BOTS,
+  MAX_SOURCE_BYTES,
+  statusLabel,
+  statusTone,
+} from './bots-format.ts';
 import { newsTime } from './news-format.ts';
 import { cx } from './styles';
 import { useSource } from './trading/context.tsx';
@@ -73,7 +79,9 @@ function Register({ bots }: { bots: BotsSource }) {
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<Outcome | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const ready = bots.view.status === 'ready';
+  const full =
+    bots.view.status === 'ready' && bots.view.bots.length >= MAX_BOTS;
+  const ready = bots.view.status === 'ready' && !full;
   const suggested = file?.name.replace(/\.py$/i, '') ?? '';
 
   async function submit(event: FormEvent) {
@@ -127,6 +135,11 @@ function Register({ bots }: { bots: BotsSource }) {
           }
         </p>
         {bots.view.status === 'signed-out' && <SignedOut />}
+        {full && (
+          <p className={cx('muted bots-limit')}>
+            {`You have ${MAX_BOTS} bots, the most an account can keep. Delete one to register another.`}
+          </p>
+        )}
         <label className={cx('field-label')} htmlFor="bot-file">
           {'Strategy file'}
         </label>
@@ -170,23 +183,26 @@ function Register({ bots }: { bots: BotsSource }) {
         </UnstyledButton>
         <Feedback outcome={feedback} />
         <p className={cx('small muted bots-note')}>
-          {
-            'The file is checked for syntax only; the strategy class is found when the bot starts. One bot per account can run at a time.'
-          }
+          {`The file is checked for syntax only; the strategy class is found when the bot starts. An account keeps up to ${MAX_BOTS} bots, and one runs at a time.`}
         </p>
       </form>
     </article>
   );
 }
 
-/** @implemented-ui Bot table with start/stop; one command at a time. */
+type Command = 'start' | 'stop' | 'delete';
+
+/** @implemented-ui Bot table with start/stop/delete; one command at a time. */
 function BotList({ bots }: { bots: BotsSource }) {
   const [busyId, setBusyId] = useState<number | null>(null);
   const [feedback, setFeedback] = useState<Outcome | null>(null);
+  /** The bot whose Delete awaits confirmation. */
+  const [confirming, setConfirming] = useState<number | null>(null);
   const view = bots.view;
   const now = Date.now();
 
-  async function act(bot: Bot, command: 'start' | 'stop') {
+  async function act(bot: Bot, command: Command) {
+    setConfirming(null);
     setBusyId(bot.id);
     setFeedback(null);
     try {
@@ -204,7 +220,9 @@ function BotList({ bots }: { bots: BotsSource }) {
           <h2>
             {'Bots'}
             {view.status === 'ready' && (
-              <span className={cx('count')}>{view.bots.length}</span>
+              <span className={cx('count')}>
+                {`${view.bots.length} / ${MAX_BOTS}`}
+              </span>
             )}
           </h2>
         </div>
@@ -251,6 +269,8 @@ function BotList({ bots }: { bots: BotsSource }) {
                   now={now}
                   disabled={busyId !== null}
                   busy={busyId === bot.id}
+                  confirming={confirming === bot.id}
+                  confirm={(on) => setConfirming(on ? bot.id : null)}
                   act={act}
                 />
               ))
@@ -270,13 +290,17 @@ function BotRow({
   now,
   disabled,
   busy,
+  confirming,
+  confirm,
   act,
 }: {
   bot: Bot;
   now: number;
   disabled: boolean;
   busy: boolean;
-  act: (bot: Bot, command: 'start' | 'stop') => void;
+  confirming: boolean;
+  confirm: (on: boolean) => void;
+  act: (bot: Bot, command: Command) => void;
 }) {
   const updated = bot.statusAt ?? bot.createdAt;
   const failed = bot.status === 'failed';
@@ -298,30 +322,87 @@ function BotRow({
       </td>
       <td>
         <span className={cx('bot-actions')} aria-busy={busy || undefined}>
-          {(bot.desired === 'stopped' || failed) && (
-            <UnstyledButton
-              className={cx('cancel-button')}
-              type="button"
+          {confirming ? (
+            <>
+              <UnstyledButton
+                className={cx('cancel-button danger-quiet')}
+                type="button"
+                disabled={disabled}
+                aria-label={`Confirm deleting ${bot.name}`}
+                onClick={() => act(bot, 'delete')}
+              >
+                {'Delete'}
+              </UnstyledButton>
+              <UnstyledButton
+                className={cx('cancel-button')}
+                type="button"
+                aria-label={`Keep ${bot.name}`}
+                onClick={() => confirm(false)}
+              >
+                {'Keep'}
+              </UnstyledButton>
+            </>
+          ) : (
+            <BotCommands
+              bot={bot}
               disabled={disabled}
-              aria-label={`${failed ? 'Restart' : 'Start'} ${bot.name}`}
-              onClick={() => act(bot, 'start')}
-            >
-              {failed ? 'Restart' : 'Start'}
-            </UnstyledButton>
-          )}
-          {bot.desired === 'running' && (
-            <UnstyledButton
-              className={cx('cancel-button')}
-              type="button"
-              disabled={disabled}
-              aria-label={`Stop ${bot.name}`}
-              onClick={() => act(bot, 'stop')}
-            >
-              {'Stop'}
-            </UnstyledButton>
+              confirm={confirm}
+              act={act}
+            />
           )}
         </span>
       </td>
     </tr>
+  );
+}
+
+function BotCommands({
+  bot,
+  disabled,
+  confirm,
+  act,
+}: {
+  bot: Bot;
+  disabled: boolean;
+  confirm: (on: boolean) => void;
+  act: (bot: Bot, command: Command) => void;
+}) {
+  const failed = bot.status === 'failed';
+  return (
+    <>
+      {(bot.desired === 'stopped' || failed) && (
+        <UnstyledButton
+          className={cx('cancel-button')}
+          type="button"
+          disabled={disabled}
+          aria-label={`${failed ? 'Restart' : 'Start'} ${bot.name}`}
+          onClick={() => act(bot, 'start')}
+        >
+          {failed ? 'Restart' : 'Start'}
+        </UnstyledButton>
+      )}
+      {bot.desired === 'running' && (
+        <UnstyledButton
+          className={cx('cancel-button')}
+          type="button"
+          disabled={disabled}
+          aria-label={`Stop ${bot.name}`}
+          onClick={() => act(bot, 'stop')}
+        >
+          {'Stop'}
+        </UnstyledButton>
+      )}
+      {bot.desired === 'stopped' && (
+        <UnstyledButton
+          className={cx('cancel-button')}
+          type="button"
+          disabled={disabled}
+          aria-label={`Delete ${bot.name}`}
+          onClick={() => confirm(true)}
+        >
+          {'Delete'}
+        </UnstyledButton>
+      )}
+    </>
   );
 }

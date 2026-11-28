@@ -29,6 +29,7 @@ from pqc_website.data_access.bot_registry_store import (
 _log = logging.getLogger(__name__)
 
 STRATEGIES_DIR = "strategies"
+MAX_BOTS_PER_ACCOUNT = 10
 MAX_NAME_LENGTH = 64
 MAX_SOURCE_BYTES = 256 * 1024
 REPORT_RETRY_DELAY = 5.0  # seconds between attempts to reach Redis
@@ -44,6 +45,10 @@ class InvalidBot(ValueError):
         super().__init__(detail)
         self.code = code
         self.detail = detail
+
+
+class TooManyBots(ValueError):
+    """The account already has the most bots it may keep."""
 
 
 class BotRegistry:
@@ -69,6 +74,10 @@ class BotRegistry:
         The source is only parsed, never run: the bot runner finds the
         strategy class when it starts the bot.
         """
+        if self._store.count_for_account(account_id) >= MAX_BOTS_PER_ACCOUNT:
+            raise TooManyBots(
+                f"An account may keep at most {MAX_BOTS_PER_ACCOUNT} bots"
+            )
         name = _checked_name(name)
         _check_source(source)
         script_path, sha256 = self._save_script(source)
@@ -108,6 +117,13 @@ class BotRegistry:
         bot = self._store.request_stop(bot_id, now)
         await self._runner.stop(bot_run_id=str(bot.bot_id))
         return bot
+
+    def delete(self, account_id: str, bot_id: int) -> None:
+        """Remove a stopped bot, and its strategy file once no bot uses it."""
+        self._owned(account_id, bot_id)
+        bot = self._store.delete(bot_id)
+        if not self._store.uses_script(bot.script_sha256):
+            (self._state_dir / bot.script_path).unlink(missing_ok=True)
 
     def _owned(self, account_id: str, bot_id: int) -> Bot:
         """The caller's bot; another account's bot looks like a missing one."""

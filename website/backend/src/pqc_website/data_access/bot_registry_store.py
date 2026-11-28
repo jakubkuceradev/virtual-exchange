@@ -50,6 +50,10 @@ class AccountBusy(ValueError):
     """Another bot of the same account is already wanted running."""
 
 
+class BotRunning(ValueError):
+    """The bot is wanted running, so it cannot be deleted."""
+
+
 _SELECT_BOT = (
     "SELECT id, account_id, name, script_path, script_sha256, created_at, "
     "desired, status, status_reason, status_at FROM bots"
@@ -147,6 +151,19 @@ class BotRegistryStore:
         )
         return [Bot.from_row(row) for row in rows]
 
+    def count_for_account(self, account_id: str) -> int:
+        (count,) = self._db.fetch_one(
+            "SELECT count(*) FROM bots WHERE account_id = ?", (account_id,)
+        )
+        return count
+
+    def uses_script(self, script_sha256: str) -> bool:
+        """Whether any bot still runs the strategy file with this hash."""
+        row = self._db.fetch_one(
+            "SELECT 1 FROM bots WHERE script_sha256 = ? LIMIT 1", (script_sha256,)
+        )
+        return row is not None
+
     def wanted_running(self) -> list[Bot]:
         """Bots whose start command the backend resends after a restart."""
         rows = self._db.fetch_all(
@@ -196,6 +213,15 @@ class BotRegistryStore:
                 (Desired.STOPPED, status, micros(now), bot_id),
             )
         return self.get(bot_id)
+
+    def delete(self, bot_id: int) -> Bot:
+        """Remove a bot the user wants stopped; return what was removed."""
+        with self._db.transaction() as tx:
+            bot = Bot.load(tx, bot_id)
+            if bot.desired is Desired.RUNNING:
+                raise BotRunning(f"Bot {bot_id} is running; stop it first")
+            tx.execute("DELETE FROM bots WHERE id = ?", (bot_id,))
+        return bot
 
     # ---- What the runner reports ----
 
