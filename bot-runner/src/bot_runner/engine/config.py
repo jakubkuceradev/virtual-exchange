@@ -1,0 +1,83 @@
+"""Engine settings: the exchange, Redis, and defaults for every session."""
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from bot_runner.session.config import SessionConfig, exchange_url_from_env
+
+
+@dataclass(frozen=True, slots=True)
+class EngineConfig:
+    exchange_url: str
+    #: e.g. ``redis://engine-default@redis:6379/0``; the user names the engine's
+    #: Redis ACL user. Keep the password out of it: use ``redis_password_file``.
+    redis_url: str = field(repr=False)
+    #: A file holding the Redis password; files, unlike environment variables,
+    #: are not readable through ``/proc/<pid>/environ``.
+    redis_password_file: Path | None = None
+    #: Touched every few seconds while the engine's event loop runs, so a
+    #: container health check can tell a live engine from a stalled one.
+    heartbeat_file: Path | None = None
+    #: Names this engine's command stream: ``bot-runner:<engine_id>:commands``.
+    engine_id: str = "default"
+    #: One status stream shared by all engines; entries carry the engine ID.
+    status_key: str = "bot-runner:status"
+    #: Where per-account tokens live until bot session grants exist.
+    tokens_dir: Path = Path("tokens")
+    #: Seconds a strategy worker gets to answer one callback, and to load.
+    callback_timeout: float = 1.0
+    load_timeout: float = 5.0
+    request_timeout: float = 10.0
+    max_requests_per_second: float | None = 20.0
+    cancel_on_exit: bool = True
+
+    @property
+    def stream_key(self) -> str:
+        return f"bot-runner:{self.engine_id}:commands"
+
+    def session(self, name: str, instrument_id: str | None) -> SessionConfig:
+        return SessionConfig(
+            self.exchange_url,
+            instrument_id,
+            name=name,
+            request_timeout=self.request_timeout,
+            max_requests_per_second=self.max_requests_per_second,
+            cancel_on_exit=self.cancel_on_exit,
+        )
+
+    def redis_password(self) -> str | None:
+        if self.redis_password_file is None:
+            return None
+        try:
+            password = self.redis_password_file.read_text(encoding="utf-8").strip()
+        except OSError as error:
+            raise ValueError(
+                f"cannot read REDIS_PASSWORD_FILE: {error.strerror}"
+            ) from None
+        if not password:
+            raise ValueError("REDIS_PASSWORD_FILE is empty")
+        return password
+
+    @classmethod
+    def from_env(cls) -> EngineConfig:
+        """EXCHANGE_URL, REDIS_URL, BOT_TOKENS_DIR; optional REDIS_PASSWORD_FILE,
+        ENGINE_ID, ENGINE_HEARTBEAT_FILE and CALLBACK_TIMEOUT (seconds)."""
+        redis_url = os.environ.get("REDIS_URL")
+        if not redis_url:
+            raise ValueError("REDIS_URL is not set")
+        tokens = os.environ.get("BOT_TOKENS_DIR")
+        if not tokens:
+            raise ValueError("BOT_TOKENS_DIR is not set")
+        optional = {}
+        if password_file := os.environ.get("REDIS_PASSWORD_FILE"):
+            optional["redis_password_file"] = Path(password_file)
+        if heartbeat := os.environ.get("ENGINE_HEARTBEAT_FILE"):
+            optional["heartbeat_file"] = Path(heartbeat)
+        if engine_id := os.environ.get("ENGINE_ID"):
+            optional["engine_id"] = engine_id
+        if timeout := os.environ.get("CALLBACK_TIMEOUT"):
+            optional["callback_timeout"] = float(timeout)
+        return cls(
+            exchange_url_from_env(), redis_url, tokens_dir=Path(tokens), **optional
+        )

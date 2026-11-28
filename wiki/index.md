@@ -11,7 +11,7 @@ Project scope, development priorities, and requirements maintained here; the REA
 - [Funded trading](/trading-slice.md) — Funded REST trading, account observations, live observations, recovery, and restart rules.
 - [Persistence](/persistence.md) — Durable SQLite commits, crash recovery, configuration-versus-store rules, and store lifecycle.
 - [Market news](/market-news.md) — Published news items, publish_news grant, list and channel recovery, website News view.
-- [Authentication](/authentication.md) — Configured bearer tokens, identity endpoint, grants, restart lifecycle, and possible later email delivery.
+- [Authentication](/authentication.md) — Configured bearer tokens, identity endpoint, grants, bot session grants, restart lifecycle, and possible later email delivery.
 - [Public interfaces](public-interfaces.md) — Experimental contracts, public types, current status, live/mock frontend modes, exchange proxy routing, and frontend stack.
 - [Development setup](development.md) — Exchange/backend startup, live/mock frontend, cross-machine LAN use, checks, and containers.
 - [Deployment images](/deployment.md) — Runtime contract of the three images, `/exchange` forwarding, and GHCR publishing.
@@ -22,6 +22,7 @@ Project scope, development priorities, and requirements maintained here; the REA
 - [Development priorities](development-priorities.md) — Vertical slices, the first trading flow, and deferred milestones.
 - [Exchange and bots](exchange-and-bots.md) — Coinbase technical reference, fictional assets, API expectations, and bot rules.
 - [Exchange tradeoffs](exchange-tradeoffs.md) — Original realism/complexity recommendations; accepted rules live in the matching, trading, and persistence pages.
+- [Bot runner](bot-runner.md) — Strategy/transport/host/session/engine layers, strategy contract, session resync and retry-safe orders, engine run by Redis commands.
 - [Coinbase reference comparison](coinbase-reference.md) — Adopted behavioral alignment, authentication exception, and evidence limits.
 - [Architecture principles](architecture-principles.md) — Agreed public boundaries and principles for independent change.
 - [Competition](competition.md) — Return metric, time-weighted mark, Prague calendar periods, baselines, eligibility and frozen standings.
