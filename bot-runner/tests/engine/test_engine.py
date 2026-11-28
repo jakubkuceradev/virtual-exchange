@@ -186,13 +186,9 @@ def test_backlog_keeps_the_latest_command_per_bot():
     engine = RecordingEngine(commands)
 
     async def scenario():
-        # r2's worker, then r3's, which refuses code without a strategy and exits.
-        def r3_refused():
-            if len(engine.hosts) < 2 or engine.hosts[1]._process is None:
-                return False
-            return engine.hosts[1]._process.returncode is not None
-
-        await until(r3_refused)
+        # r2's worker, then r3's, which refuses code without a strategy; the
+        # engine reports that once the worker has exited.
+        await until(lambda: engine.statuses.of("r3") == ["failed"])
         assert set(engine.running) == {"r2"}  # r1 stopped, r3 has no strategy
         assert [s.command.bot_run_id for s in engine.created] == ["r2"]
         assert engine.hosts[0].strategy_class == "Bot"
