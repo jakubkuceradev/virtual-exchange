@@ -1,0 +1,188 @@
+# Operator bots on the BTC-SIM exchange, following Hyperliquid's BTC market.
+# `bot-runner launch` starts every bot below on the engine named here, each
+# on its own account (unlimited funding, see dev/secrets.sh) with its own
+# parameters; anything not given takes the strategy's DEFAULTS. To retire a
+# bot, delete its entry: the next launch stops it.
+# Generated once with a fixed seed; edit freely.
+
+engine_id = "operators"
+
+[[bots]]
+name = "mm-01"
+account_id = "mm-01"
+strategy = "strategies/market_maker.py"
+params = { half_spread_bps = 10, level_step_bps = 1, levels = 4, size = "0.005", size_step = "0", skew_bps_per_btc = 30, max_position = "0.5", requote_bps = 3, max_quote_age = 10, fair = "mid" }
+
+[[bots]]
+name = "mm-02"
+account_id = "mm-02"
+strategy = "strategies/market_maker.py"
+params = { half_spread_bps = 4, level_step_bps = 3, levels = 1, size = "0.03", size_step = "0", skew_bps_per_btc = 30, max_position = "0.3", requote_bps = 3, max_quote_age = 10, fair = "mid" }
+
+[[bots]]
+name = "mm-03"
+account_id = "mm-03"
+strategy = "strategies/market_maker.py"
+params = { half_spread_bps = 12, level_step_bps = 1, levels = 2, size = "0.03", size_step = "0.01", skew_bps_per_btc = 30, max_position = "1", requote_bps = 3, max_quote_age = 20, fair = "microprice" }
+
+[[bots]]
+name = "mm-04"
+account_id = "mm-04"
+strategy = "strategies/market_maker.py"
+params = { half_spread_bps = 2, level_step_bps = 3, levels = 3, size = "0.01", size_step = "0", skew_bps_per_btc = 30, max_position = "0.1", requote_bps = 2, max_quote_age = 20, fair = "mid" }
+
+[[bots]]
+name = "mm-05"
+account_id = "mm-05"
+strategy = "strategies/market_maker.py"
+params = { half_spread_bps = 8, level_step_bps = 4, levels = 2, size = "0.02", size_step = "0", skew_bps_per_btc = 10, max_position = "1", requote_bps = 3, max_quote_age = 60, fair = "mid" }
+
+[[bots]]
+name = "mm-06"
+account_id = "mm-06"
+strategy = "strategies/market_maker.py"
+params = { half_spread_bps = 6, level_step_bps = 2, levels = 1, size = "0.01", size_step = "0", skew_bps_per_btc = 5, max_position = "0.1", requote_bps = 1, max_quote_age = 10, fair = "microprice" }
+
+[[bots]]
+name = "mm-07"
+account_id = "mm-07"
+strategy = "strategies/market_maker.py"
+params = { half_spread_bps = 15, level_step_bps = 3, levels = 1, size = "0.005", size_step = "0.01", skew_bps_per_btc = 5, max_position = "0.3", requote_bps = 5, max_quote_age = 30, fair = "mid" }
+
+[[bots]]
+name = "mm-08"
+account_id = "mm-08"
+strategy = "strategies/market_maker.py"
+params = { half_spread_bps = 6, level_step_bps = 2, levels = 1, size = "0.01", size_step = "0", skew_bps_per_btc = 50, max_position = "0.2", requote_bps = 2, max_quote_age = 60, fair = "mid" }
+
+[[bots]]
+name = "mm-09"
+account_id = "mm-09"
+strategy = "strategies/market_maker.py"
+params = { half_spread_bps = 12, level_step_bps = 5, levels = 3, size = "0.05", size_step = "0.01", skew_bps_per_btc = 30, max_position = "0.1", requote_bps = 3, max_quote_age = 30, fair = "microprice" }
+
+[[bots]]
+name = "mm-10"
+account_id = "mm-10"
+strategy = "strategies/market_maker.py"
+params = { half_spread_bps = 1, level_step_bps = 5, levels = 3, size = "0.03", size_step = "0.01", skew_bps_per_btc = 5, max_position = "0.1", requote_bps = 5, max_quote_age = 60, fair = "mid" }
+
+[[bots]]
+name = "mm-11"
+account_id = "mm-11"
+strategy = "strategies/market_maker.py"
+params = { half_spread_bps = 3, level_step_bps = 1, levels = 3, size = "0.03", size_step = "0", skew_bps_per_btc = 20, max_position = "1", requote_bps = 3, max_quote_age = 60, fair = "mid" }
+
+[[bots]]
+name = "mm-12"
+account_id = "mm-12"
+strategy = "strategies/market_maker.py"
+params = { half_spread_bps = 3, level_step_bps = 3, levels = 3, size = "0.005", size_step = "0", skew_bps_per_btc = 5, max_position = "0.2", requote_bps = 5, max_quote_age = 10, fair = "microprice" }
+
+[[bots]]
+name = "mm-13"
+account_id = "mm-13"
+strategy = "strategies/market_maker.py"
+params = { half_spread_bps = 1, level_step_bps = 1, levels = 2, size = "0.02", size_step = "0.005", skew_bps_per_btc = 30, max_position = "0.3", requote_bps = 2, max_quote_age = 10, fair = "mid" }
+
+[[bots]]
+name = "mm-14"
+account_id = "mm-14"
+strategy = "strategies/market_maker.py"
+params = { half_spread_bps = 6, level_step_bps = 4, levels = 3, size = "0.01", size_step = "0.01", skew_bps_per_btc = 50, max_position = "0.5", requote_bps = 1, max_quote_age = 10, fair = "mid" }
+
+[[bots]]
+name = "mm-15"
+account_id = "mm-15"
+strategy = "strategies/market_maker.py"
+params = { half_spread_bps = 12, level_step_bps = 4, levels = 2, size = "0.03", size_step = "0", skew_bps_per_btc = 20, max_position = "1", requote_bps = 1, max_quote_age = 20, fair = "microprice" }
+
+[[bots]]
+name = "tk-01"
+account_id = "tk-01"
+strategy = "strategies/taker.py"
+params = { mode = "momentum", fast_seconds = 3, slow_seconds = 30, entry_bps = 7, exit_bps = 0.5, size = "0.03", max_position = "0.2", slippage_bps = 20, cooldown_seconds = 20 }
+
+[[bots]]
+name = "tk-02"
+account_id = "tk-02"
+strategy = "strategies/taker.py"
+params = { mode = "momentum", fast_seconds = 15, slow_seconds = 120, entry_bps = 7, exit_bps = 2, size = "0.03", max_position = "0.02", slippage_bps = 15, cooldown_seconds = 5 }
+
+[[bots]]
+name = "tk-03"
+account_id = "tk-03"
+strategy = "strategies/taker.py"
+params = { mode = "mean_reversion", fast_seconds = 5, slow_seconds = 45, entry_bps = 3, exit_bps = 2, size = "0.01", max_position = "0.2", slippage_bps = 8, cooldown_seconds = 10 }
+
+[[bots]]
+name = "tk-04"
+account_id = "tk-04"
+strategy = "strategies/taker.py"
+params = { mode = "momentum", fast_seconds = 8, slow_seconds = 180, entry_bps = 7, exit_bps = 1, size = "0.01", max_position = "0.3", slippage_bps = 10, cooldown_seconds = 2 }
+
+[[bots]]
+name = "tk-05"
+account_id = "tk-05"
+strategy = "strategies/taker.py"
+params = { mode = "momentum", fast_seconds = 20, slow_seconds = 30, entry_bps = 7, exit_bps = 2, size = "0.03", max_position = "0.05", slippage_bps = 20, cooldown_seconds = 10 }
+
+[[bots]]
+name = "tk-06"
+account_id = "tk-06"
+strategy = "strategies/taker.py"
+params = { mode = "mean_reversion", fast_seconds = 15, slow_seconds = 120, entry_bps = 4, exit_bps = 2, size = "0.02", max_position = "0.05", slippage_bps = 20, cooldown_seconds = 30 }
+
+[[bots]]
+name = "tk-07"
+account_id = "tk-07"
+strategy = "strategies/taker.py"
+params = { mode = "momentum", fast_seconds = 15, slow_seconds = 60, entry_bps = 4, exit_bps = 0.5, size = "0.01", max_position = "0.2", slippage_bps = 8, cooldown_seconds = 30 }
+
+[[bots]]
+name = "tk-08"
+account_id = "tk-08"
+strategy = "strategies/taker.py"
+params = { mode = "momentum", fast_seconds = 5, slow_seconds = 60, entry_bps = 3, exit_bps = 1.5, size = "0.05", max_position = "0.02", slippage_bps = 20, cooldown_seconds = 10 }
+
+[[bots]]
+name = "tk-09"
+account_id = "tk-09"
+strategy = "strategies/taker.py"
+params = { mode = "mean_reversion", fast_seconds = 5, slow_seconds = 120, entry_bps = 5, exit_bps = 0.5, size = "0.01", max_position = "0.1", slippage_bps = 5, cooldown_seconds = 20 }
+
+[[bots]]
+name = "tk-10"
+account_id = "tk-10"
+strategy = "strategies/taker.py"
+params = { mode = "momentum", fast_seconds = 5, slow_seconds = 60, entry_bps = 4, exit_bps = 0.5, size = "0.01", max_position = "0.1", slippage_bps = 8, cooldown_seconds = 10 }
+
+[[bots]]
+name = "tk-11"
+account_id = "tk-11"
+strategy = "strategies/taker.py"
+params = { mode = "momentum", fast_seconds = 15, slow_seconds = 180, entry_bps = 4, exit_bps = 1.5, size = "0.05", max_position = "0.3", slippage_bps = 8, cooldown_seconds = 30 }
+
+[[bots]]
+name = "tk-12"
+account_id = "tk-12"
+strategy = "strategies/taker.py"
+params = { mode = "mean_reversion", fast_seconds = 10, slow_seconds = 120, entry_bps = 5, exit_bps = 2, size = "0.05", max_position = "0.1", slippage_bps = 8, cooldown_seconds = 10 }
+
+[[bots]]
+name = "tk-13"
+account_id = "tk-13"
+strategy = "strategies/taker.py"
+params = { mode = "momentum", fast_seconds = 10, slow_seconds = 45, entry_bps = 10, exit_bps = 0.5, size = "0.01", max_position = "0.02", slippage_bps = 5, cooldown_seconds = 20 }
+
+[[bots]]
+name = "tk-14"
+account_id = "tk-14"
+strategy = "strategies/taker.py"
+params = { mode = "momentum", fast_seconds = 3, slow_seconds = 90, entry_bps = 3, exit_bps = 1.5, size = "0.02", max_position = "0.02", slippage_bps = 15, cooldown_seconds = 5 }
+
+[[bots]]
+name = "tk-15"
+account_id = "tk-15"
+strategy = "strategies/taker.py"
+params = { mode = "mean_reversion", fast_seconds = 8, slow_seconds = 60, entry_bps = 10, exit_bps = 1, size = "0.03", max_position = "0.3", slippage_bps = 15, cooldown_seconds = 2 }

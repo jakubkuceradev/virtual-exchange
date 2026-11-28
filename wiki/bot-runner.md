@@ -197,6 +197,20 @@ ID from a local directory, so commands still carry no secret.
 `bot-runner run module:Class` runs a single session from environment settings;
 `bot-runner engine` runs the engine (see `bot-runner/README.md`).
 
+# Operator fleet
+
+Decided 2026-11-28: operator bots are listed in a fleet file
+(`bot-runner/fleet/operators.toml`) and started by `bot-runner launch`, a
+one-shot launcher run whenever the application starts. It writes a start
+command per bot (run ID `fleet:<name>`, one account per bot) with the bot's
+parameters appended to the strategy source as `PARAMS`, and stops fleet bots
+no longer in the file; identical repeated starts are ignored by the engine.
+The first fleet is 15 market makers and 15 directional takers on BTC-SIM,
+following Hyperliquid with parameters generated once and edited by hand
+(`bot-runner/README.md`). Accounts are unlimited-funding operator accounts, so
+the bots are excluded from rankings. Managing operator bots from the website
+registry (admin role) remains planned; the fleet file is the source until then.
+
 # Verification
 
 Tests are grouped by layer under `bot-runner/tests/`; the session tests run it
