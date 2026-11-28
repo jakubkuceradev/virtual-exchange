@@ -143,6 +143,16 @@ restarts the bot. A failing session stops only its bot, which stays stopped
 until the next start. The command format is documented in
 `bot-runner/README.md`.
 
+The engine reports each bot run's state back on one Redis stream shared by all
+engines, `bot-runner:status` (decided 2026-11-28): `running` once the worker
+loaded the strategy and the session synchronised with the exchange and ran
+`on_start`; `failed` with a reason when it could not start or its session ended
+on an error; `stopped` after a stop, a restart or engine shutdown. The latest
+entry per bot run is its current state, and after an engine restart every
+restarted bot reports anew. Reports are queued and retried, so a Redis outage
+never holds up a bot; the stream is trimmed to about 10,000 entries. Transient
+reconnects are not reported. The format is in `bot-runner/README.md`.
+
 A start command carries the strategy's source (decided 2026-11-28): the backend
 stores each registered strategy as a `.py` file with a database row, and sends
 the file's text with its ID and name. The engine passes it to the bot's worker,
@@ -190,7 +200,6 @@ strategy is affordable at hackathon scale; one shared engine is preferred.
 - Command stream retention: the engine rebuilds state from the whole stream,
   so trimming must not drop the latest command of a running bot. Redis
   authentication and persistence; Redis is not yet in `compose.yaml`.
-- Reporting session state back to the backend (started, failed, stopped).
 - Grant renewal for long-running bots: who issues the replacement grant before
   expiry, and how it reaches a running engine.
 - Engine-side action limits (order size, open orders, actions per callback).

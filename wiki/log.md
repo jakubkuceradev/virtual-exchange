@@ -2,6 +2,8 @@
 
 ## 2026-11-28
 
+* **Bot status reporting**: Decided the engine reports each bot run as `running` (worker loaded, session synchronised, `on_start` ran), `failed` (with reason) or `stopped` on one shared Redis stream, `bot-runner:status`; the latest entry per bot run is its state. Closes the reporting open question. The sandbox is deferred to the deployment stage.
+
 * **Strategy workers**: Decided the engine never imports or runs strategy code; each bot's strategy runs in its own worker process behind `SubprocessHost` (JSON lines over pipes, empty environment, per-call deadline, killed on failure, no auto-restart). `InProcessHost` remains for `bot-runner run`, tests and inside workers. Workers share the engine's OS user, so the sandbox is still required for untrusted code.
 
 * **Bot runner engine**: Renamed the per-bot runtime to `Session` and added an `Engine` that runs one session per bot from a per-engine Redis stream (read whole on start, latest command per bot wins, no consumer group). Start commands carry the strategy's source; the engine imports the single concrete `BaseStrategy` subclass it defines. Tokens come from a per-account token directory until bot session grants exist. Stream retention and reporting session state to the backend remain open.
