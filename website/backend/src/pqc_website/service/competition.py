@@ -12,7 +12,6 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from decimal import Decimal, localcontext
 
-from pqc_website import periods
 from pqc_website.data_access.competition_store import (
     Baseline,
     CompetitionDataStore,
@@ -21,8 +20,9 @@ from pqc_website.data_access.competition_store import (
 )
 from pqc_website.data_access.database import micros, moment
 from pqc_website.exchange_client import AccountRow
-from pqc_website.marks import PRECISION, WINDOW, MarkWindow
-from pqc_website.periods import CALENDAR, Period
+from pqc_website.service import periods
+from pqc_website.service.marks import PRECISION, WINDOW, MarkWindow
+from pqc_website.service.periods import CALENDAR, Period
 
 _log = logging.getLogger(__name__)
 

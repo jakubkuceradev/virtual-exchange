@@ -153,6 +153,38 @@ Current rankings return 503 `rankings_unavailable` before a mark exists or
 when the last successful tick is over 120 s old. Frozen standings stay
 available. Values are decimal strings in the quote currency.
 
+### Participants' bots
+
+Bot routes also need the bot runner's Redis (see the `bots` profile in
+[deployment](/deployment.md)); without `WEBSITE_REDIS_URL` they return 503
+`bots_unavailable`.
+
+```sh
+export WEBSITE_REDIS_URL=redis://backend@127.0.0.1:6379/0
+export WEBSITE_REDIS_PASSWORD_FILE=/private/redis-backend.password  # optional
+export WEBSITE_BOT_ENGINE_ID=default                                # the default
+```
+
+| Route | Result |
+| --- | --- |
+| GET /bots | caller's bots: `bot_id`, `name`, `created_at`, `script_sha256`, `desired`, `status`, `status_reason`, `status_at` |
+| POST /bots | body `{name, source}`; registers a stopped bot (201). The source is parsed, never run; 422 `invalid_bot_name`, `invalid_strategy` (with `detail`), `strategy_too_large` (256 KiB); 409 `bot_name_taken` |
+| POST /bots/{id}/start | records `desired: running`, `status: starting`, then sends the start command; 409 `account_busy` while another bot of the account is wanted running |
+| POST /bots/{id}/stop | records `desired: stopped` (`stopping` while alive, else `stopped`), then sends the stop command |
+
+All bot routes take the caller's exchange bearer token; another account's bot
+answers 404 `unknown_bot`. If Redis refuses a command the route returns 503
+`bot_runner_unavailable` with the request already recorded; repeating the
+request sends the command again, which the runner treats idempotently. A
+background task reads `bot-runner:status` from its oldest kept entry and
+applies each report unless it is older than the bot's current status.
+Strategy files live in `$WEBSITE_STATE_DIR/strategies/<sha256>.py` and are
+not part of `backup-store`; back that directory up alongside it.
+
+The code is layered: `pqc_website.service` holds business logic
+(`Competition`, `BotRegistry`), `pqc_website.data_access` the SQLite stores,
+and `bot_runner_client` / `exchange_client` the links to other services.
+
 ## Version baseline
 
 Reviewed against current stable releases on 2026-11-06: Python 3.15.2,

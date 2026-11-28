@@ -2,7 +2,9 @@
 
 ## 2026-11-28
 
-* **Website store split and bot registry**: The website backend's SQLite file now also holds the bot registry (schema version 2). `Database` owns the file, lock, transactions, versions and backup; `CompetitionDataStore` and `BotRegistryStore` hold only their queries. Each bot records the user's `desired` state apart from the runner's reported `status`; an account may want at most one bot running, because a bot treats every order on its account as its own. Older stores are upgraded with `python -m pqc_website.admin migrate-store` while the backend is stopped. No registry routes or Redis commands yet.
+* **Website store split and bot registry**: The website backend's SQLite file now also holds the bot registry (schema version 2). `Database` owns the file, lock, transactions, versions and backup; `CompetitionDataStore` and `BotRegistryStore` hold only their queries. Each bot records the user's `desired` state apart from the runner's reported `status`; an account may want at most one bot running, because a bot treats every order on its account as its own. Older stores are upgraded with `python -m pqc_website.admin migrate-store` while the backend is stopped. Business logic moved to `pqc_website.service`.
+
+* **Bot routes (website backend)**: `GET /bots`, `POST /bots` (name and strategy source; parsed, never run; stored by SHA-256), `POST /bots/{id}/start` and `/stop`. Each request is recorded, then sent to the engine's Redis command stream; a refused command returns 503 and is resent when the user repeats the request. A background task applies `bot-runner:status` reports, ignoring those older than the bot's current status (so a late `stopped` from an earlier run cannot override a new start). Configured by `WEBSITE_REDIS_URL`; the Compose wiring of the backend to Redis is still open.
 
 ## 2026-11-15
 

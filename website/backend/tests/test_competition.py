@@ -5,13 +5,13 @@ from decimal import Decimal
 
 import pytest
 
-from pqc_website import periods
-from pqc_website.competition import NO_FILLS, NOT_FUNDED, Competition, rank
 from pqc_website.data_access.competition_store import CompetitionDataStore
 from pqc_website.data_access.database import Database, DatabaseError
 from pqc_website.exchange_client import AccountRow
-from pqc_website.marks import MarkWindow
-from pqc_website.periods import Period
+from pqc_website.service import periods
+from pqc_website.service.competition import NO_FILLS, NOT_FUNDED, Competition, rank
+from pqc_website.service.marks import MarkWindow
+from pqc_website.service.periods import Period
 
 D = Decimal
 TICK = timedelta(seconds=10)

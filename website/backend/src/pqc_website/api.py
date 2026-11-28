@@ -1,10 +1,12 @@
-"""Website HTTP API: health and competition rankings from exchange facts."""
+"""Website HTTP API: health, competition rankings and participants' bots."""
 
 import asyncio
 import logging
 import os
 import time
-from contextlib import asynccontextmanager
+from collections.abc import Iterator
+from contextlib import asynccontextmanager, contextmanager
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -13,9 +15,17 @@ from typing import Annotated
 import httpx2
 from fastapi import FastAPI, Header, Response
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+from redis.asyncio import Redis
 
-from pqc_website import periods
-from pqc_website.competition import Competition, Snapshot, Standings
+from pqc_website.bot_runner_client import BotRunnerClient, BotRunnerUnavailable
+from pqc_website.data_access.bot_registry_store import (
+    AccountBusy,
+    Bot,
+    BotNameTaken,
+    BotRegistryStore,
+    UnknownBot,
+)
 from pqc_website.data_access.competition_store import CompetitionDataStore
 from pqc_website.data_access.database import Database
 from pqc_website.exchange_client import (
@@ -23,7 +33,10 @@ from pqc_website.exchange_client import (
     ExchangeUnavailable,
     IdentityRejected,
 )
-from pqc_website.periods import Period
+from pqc_website.service import periods
+from pqc_website.service.bot_registry import BotRegistry, InvalidBot
+from pqc_website.service.competition import Competition, Snapshot, Standings
+from pqc_website.service.periods import Period
 
 _log = logging.getLogger(__name__)
 
@@ -38,9 +51,16 @@ class ConfigurationError(RuntimeError):
 
 
 class _Error(Exception):
-    def __init__(self, code: str, status: int, headers: dict | None = None) -> None:
+    def __init__(
+        self,
+        code: str,
+        status: int,
+        headers: dict | None = None,
+        detail: str | None = None,
+    ) -> None:
         super().__init__(code)
         self.code, self.status, self.headers = code, status, headers
+        self.detail = detail
 
 
 def _time(moment: datetime | None) -> str | None:
@@ -92,70 +112,153 @@ async def run_sampler(
         await asyncio.sleep(max(0.0, interval - (time.monotonic() - started)))
 
 
-def from_environment() -> tuple[Database, Competition, httpx2.AsyncClient, str] | None:
-    """Configure competition from WEBSITE_* variables; None when disabled."""
+@dataclass(frozen=True, slots=True)
+class Environment:
+    """Everything configured from WEBSITE_* variables."""
+
+    database: Database
+    http: httpx2.AsyncClient
+    competition: Competition
+    exchange: ExchangeClient
+    redis: Redis | None  # None when bots are not configured
+    bots: BotRegistry | None
+
+    async def close(self) -> None:
+        await self.http.aclose()
+        if self.redis is not None:
+            await self.redis.aclose()
+        self.database.close()
+
+
+def from_environment() -> Environment | None:
+    """Configure competition and bots from WEBSITE_* variables.
+
+    None when WEBSITE_STATE_DIR is unset. Bots are configured only when
+    WEBSITE_REDIS_URL is set as well.
+    """
     state_dir = os.environ.get("WEBSITE_STATE_DIR")
     if not state_dir:
         return None
-    token_file = os.environ.get("WEBSITE_EXCHANGE_TOKEN_FILE")
-    if not token_file:
-        raise ConfigurationError(
-            "WEBSITE_EXCHANGE_TOKEN_FILE must name the observer token file"
-        )
-    try:
-        token = Path(token_file).read_text(encoding="ascii").strip()
-    except (OSError, UnicodeError) as error:
-        raise ConfigurationError(
-            f"Cannot read the observer token file: {error}"
-        ) from None
-    if not token:
-        raise ConfigurationError("The observer token file is empty")
-    url = os.environ.get("WEBSITE_EXCHANGE_URL", "http://127.0.0.1:8000")
+    token = _read_secret("WEBSITE_EXCHANGE_TOKEN_FILE", "observer token")
+    redis_url = os.environ.get("WEBSITE_REDIS_URL")
+    redis_password = None
+    if redis_url and os.environ.get("WEBSITE_REDIS_PASSWORD_FILE"):
+        redis_password = _read_secret("WEBSITE_REDIS_PASSWORD_FILE", "Redis password")
+
     database = Database.open(state_dir)
-    competition = Competition(CompetitionDataStore(database))
+    url = os.environ.get("WEBSITE_EXCHANGE_URL", "http://127.0.0.1:8000")
     http = httpx2.AsyncClient(base_url=url, timeout=5.0)
-    return database, competition, http, token
+    redis = bots = None
+    if redis_url:
+        redis = Redis.from_url(
+            redis_url, password=redis_password, decode_responses=True
+        )
+        runner = BotRunnerClient(
+            redis, engine_id=os.environ.get("WEBSITE_BOT_ENGINE_ID", "default")
+        )
+        bots = BotRegistry(BotRegistryStore(database), Path(state_dir), runner)
+    return Environment(
+        database=database,
+        http=http,
+        competition=Competition(CompetitionDataStore(database)),
+        exchange=ExchangeClient(http, token),
+        redis=redis,
+        bots=bots,
+    )
+
+
+def _read_secret(variable: str, what: str) -> str:
+    """Read a one-line secret from the file named by `variable`."""
+    path = os.environ.get(variable)
+    if not path:
+        raise ConfigurationError(f"{variable} must name the {what} file")
+    try:
+        secret = Path(path).read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError) as error:
+        raise ConfigurationError(f"Cannot read the {what} file: {error}") from None
+    if not secret:
+        raise ConfigurationError(f"The {what} file is empty")
+    return secret
+
+
+class NewBot(BaseModel):
+    """The body of POST /bots."""
+
+    name: str
+    source: str  # the strategy's .py file
+
+
+def _bot(bot: Bot) -> dict:
+    return {
+        "bot_id": bot.bot_id,
+        "name": bot.name,
+        "created_at": _time(bot.created_at),
+        "script_sha256": bot.script_sha256,
+        "desired": bot.desired.value,
+        "status": None if bot.status is None else bot.status.value,
+        "status_reason": bot.status_reason,
+        "status_at": _time(bot.status_at),
+    }
+
+
+@contextmanager
+def _bot_errors() -> Iterator[None]:
+    """Turn bot registry failures into API errors."""
+    try:
+        yield
+    except InvalidBot as error:
+        raise _Error(error.code, 422, detail=error.detail) from None
+    except UnknownBot:
+        raise _Error("unknown_bot", 404) from None
+    except BotNameTaken:
+        raise _Error("bot_name_taken", 409) from None
+    except AccountBusy:
+        raise _Error("account_busy", 409) from None
+    except BotRunnerUnavailable:
+        raise _Error("bot_runner_unavailable", 503) from None
 
 
 def create_app(
     *,
     competition: Competition | None = None,
     exchange: ExchangeClient | None = None,
+    bots: BotRegistry | None = None,
     sample_interval: float | None = SAMPLE_INTERVAL,
+    follow_reports: bool = True,
 ) -> FastAPI:
     """Build the website app.
 
-    With no arguments, competition is configured from the environment and
-    disabled (503) when WEBSITE_STATE_DIR is unset. Tests inject a competition
-    and an exchange client; sample_interval=None runs no sampler.
+    With no arguments, everything is configured from the environment;
+    competition routes return 503 without WEBSITE_STATE_DIR and bot routes
+    without WEBSITE_REDIS_URL. Tests inject the parts instead;
+    sample_interval=None runs no sampler and follow_reports=False reads no
+    bot reports.
     """
-    database = http = None
-    if competition is None and exchange is None:
-        configured = from_environment()
-        if configured is not None:
-            database, competition, http, token = configured
-            exchange = ExchangeClient(http, token)
+    environment = None
+    if competition is None and exchange is None and bots is None:
+        environment = from_environment()
+        if environment is not None:
+            competition = environment.competition
+            exchange = environment.exchange
+            bots = environment.bots
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        task = None
+        tasks = []
         if competition is not None and exchange is not None and sample_interval:
-            task = asyncio.create_task(
-                run_sampler(competition, exchange, sample_interval)
+            tasks.append(
+                asyncio.create_task(run_sampler(competition, exchange, sample_interval))
             )
+        if bots is not None and follow_reports:
+            tasks.append(asyncio.create_task(bots.follow_reports()))
         try:
             yield
         finally:
-            if task is not None:
+            for task in tasks:
                 task.cancel()
-                try:
-                    await task
-                except asyncio.CancelledError:
-                    pass
-            if http is not None:
-                await http.aclose()
-            if database is not None:
-                database.close()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            if environment is not None:
+                await environment.close()
 
     app = FastAPI(
         title="Prague Quant Club Website",
@@ -167,9 +270,10 @@ def create_app(
 
     @app.exception_handler(_Error)
     async def error(request, error: _Error):
-        return JSONResponse(
-            {"error": error.code}, status_code=error.status, headers=error.headers
-        )
+        body = {"error": error.code}
+        if error.detail is not None:
+            body["detail"] = error.detail
+        return JSONResponse(body, status_code=error.status, headers=error.headers)
 
     @app.get("/health")
     async def health() -> dict[str, str]:
@@ -325,5 +429,56 @@ def create_app(
                 {"at": _time(at), "value": _value(value)} for at, value in points
             ],
         }
+
+    # ---- Bots ----
+
+    def registry() -> BotRegistry:
+        if bots is None:
+            raise _Error("bots_unavailable", 503)
+        return bots
+
+    @app.get("/bots")
+    async def my_bots(
+        response: Response, authorization: Annotated[str | None, Header()] = None
+    ) -> dict:
+        """The caller's bots, with what was asked and what runs."""
+        account = await caller(authorization)
+        response.headers["Cache-Control"] = "no-store"
+        return {
+            "account_id": account,
+            "data": [_bot(bot) for bot in registry().bots(account)],
+        }
+
+    @app.post("/bots", status_code=201)
+    async def register_bot(
+        body: NewBot, authorization: Annotated[str | None, Header()] = None
+    ) -> dict:
+        """Register a strategy as a new, stopped bot of the caller's account."""
+        account = await caller(authorization)
+        with _bot_errors():
+            bot = registry().register(
+                account, body.name, body.source, datetime.now(UTC)
+            )
+        return _bot(bot)
+
+    @app.post("/bots/{bot_id}/start")
+    async def start_bot(
+        bot_id: int, authorization: Annotated[str | None, Header()] = None
+    ) -> dict:
+        """Ask for the bot to run; `status` follows the bot runner's reports."""
+        account = await caller(authorization)
+        with _bot_errors():
+            bot = await registry().start(account, bot_id, datetime.now(UTC))
+        return _bot(bot)
+
+    @app.post("/bots/{bot_id}/stop")
+    async def stop_bot(
+        bot_id: int, authorization: Annotated[str | None, Header()] = None
+    ) -> dict:
+        """Ask for the bot to stop; `status` follows the bot runner's reports."""
+        account = await caller(authorization)
+        with _bot_errors():
+            bot = await registry().stop(account, bot_id, datetime.now(UTC))
+        return _bot(bot)
 
     return app

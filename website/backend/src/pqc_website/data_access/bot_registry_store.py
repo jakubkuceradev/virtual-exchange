@@ -202,9 +202,15 @@ class BotRegistryStore:
     def record_status(
         self, bot_id: int, status: BotStatus, reason: str | None, at: datetime
     ) -> bool:
-        """Store a report from the bot runner; False if the bot is unknown."""
+        """Store a report from the bot runner; return whether it was applied.
+
+        A report older than the bot's current status is ignored: it belongs
+        to an earlier run, for example the `stopped` of a run the user has
+        already replaced by a new start.
+        """
         changed = self._db.execute(
-            "UPDATE bots SET status = ?, status_reason = ?, status_at = ? WHERE id = ?",
-            (status, reason, micros(at), bot_id),
+            "UPDATE bots SET status = ?, status_reason = ?, status_at = ? "
+            "WHERE id = ? AND (status_at IS NULL OR status_at <= ?)",
+            (status, reason, micros(at), bot_id, micros(at)),
         )
         return changed > 0
