@@ -10,6 +10,8 @@
 
 * **Deployment images**: Added the `website` image (Caddy serving the live frontend and forwarding `/exchange/*`, including WebSockets, to `EXCHANGE_UPSTREAM` and `/website/*` to `WEBSITE_BACKEND_UPSTREAM`) and the GHCR publish workflow. The website-backend image provides a state directory owned by its user. The root Compose stack and the `container` CI job now cover all three images, including forwarding with the prefix stripped. The wiki records only the image contract; VM deployment lives in the operator's private infrastructure repository.
 
+* **House agents ranked**: Three operator-run funded competitors (`Kai`, `Lena`, `Max`) appear in rankings on purpose; the unlimited-funding invariant now covers liquidity bots only.
+
 ## 2026-11-10
 
 * **Market news (website)**: Added the public News view: live items newest first with tags, body and an event countdown, plus an unread badge on the navigation entry (tab memory only; backlog counts until opened). The live client subscribes to `news` on its own socket so feed failures never stale the market.
