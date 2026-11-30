@@ -207,7 +207,7 @@ def test_the_copier_repeats_a_followed_trade_through_this_exchanges_price(tmp_pa
         slippage_bps=10,
         book_share="1",
     )
-    view = ctx(book("90000", "90010"), exchange=book("59990", "60010"))
+    view = ctx(book("59995", "60005"), exchange=book("59990", "60010"))
     # A 0.5 BTC buy is copied at the size cap, 10 bps through this ask.
     buy = cp.on_trade(hyperliquid_trade(Side.BUY, "0.5"), view)
     assert shape(buy) == (Side.BUY, D("60070.1"), D("0.02"), TimeInForce.IOC)
@@ -230,14 +230,38 @@ def test_the_copier_sizes_to_the_volume_within_its_limit(tmp_path):
         BookLevel(D("60050"), D("0.006")),  # inside the limit of 60070.1
         BookLevel(D("60100"), D("5")),  # beyond it: not counted
     )
-    view = ctx(book("1", "2"), exchange=Book((BookLevel(D("59990"), D("1")),), asks))
+    followed = book("60000", "60010")
+    view = ctx(followed, exchange=Book((BookLevel(D("59990"), D("1")),), asks))
     # Half of the 0.010 BTC within reach, not the followed trade's 0.5.
     buy = cp.on_trade(hyperliquid_trade(Side.BUY, "0.5"), view)
     assert buy.quantity == D("0.005")
     thin = Book((), (BookLevel(D("60010"), D("0.003")),))  # half is under min_size
-    assert cp.on_trade(hyperliquid_trade(Side.BUY, "0.5"), ctx(thin)) is None
+    thin_view = ctx(followed, exchange=thin)
+    assert cp.on_trade(hyperliquid_trade(Side.BUY, "0.5"), thin_view) is None
     # No bids on this exchange: nothing to sell into, whatever the followed book.
-    assert cp.on_trade(hyperliquid_trade(Side.SELL, "0.5"), ctx(thin)) is None
+    assert cp.on_trade(hyperliquid_trade(Side.SELL, "0.5"), thin_view) is None
+
+
+def test_the_copier_only_trades_near_the_followed_price(tmp_path):
+    cp = strategy(
+        "copier.py",
+        tmp_path,
+        probability=1,
+        slippage_bps=100,
+        max_deviation_bps=50,
+        book_share="1",
+    )
+    followed = book("59995", "60005")  # mid 60000
+    buy = hyperliquid_trade(Side.BUY, "0.01")
+    # A stray ask at 100.5 (a bot quoting at its seed price) is not taken.
+    broken = book("99.5", "100.5")
+    assert cp.on_trade(buy, ctx(followed, exchange=broken)) is None
+    # Nor an ask 60 bps above the followed mid.
+    high = book("59990", "60360")
+    assert cp.on_trade(buy, ctx(followed, exchange=high)) is None
+    # 100 bps of slippage is cut back to the band: 50 bps above 60000.
+    near = cp.on_trade(buy, ctx(followed, exchange=book("59990", "60010")))
+    assert near.price == D("60300.0")
 
 
 def test_the_copier_rolls_dice_keeps_its_limit_and_ignores_its_own_book(tmp_path):
@@ -285,6 +309,16 @@ def test_mean_reversion_sells_the_same_move(tmp_path):
     feed(taker, ["60000"] * 11)
     order = feed(taker, ["60100"], start=T0 + timedelta(seconds=11))
     assert order.side is Side.SELL and order.time_in_force is TimeInForce.IOC
+
+
+def test_the_taker_skips_a_book_far_from_the_followed_price(tmp_path):
+    taker = strategy("taker.py", tmp_path, max_deviation_bps=50)
+    followed = book("59995", "60005")
+    assert taker.off_market(Side.BUY, ctx(followed, exchange=book("99.5", "100.5")))
+    assert not taker.off_market(
+        Side.BUY, ctx(followed, exchange=book("59990", "60010"))
+    )
+    assert not taker.off_market(Side.SELL, ctx(followed, exchange=Book()))
 
 
 def test_the_taker_waits_for_warm_up_cooldown_and_never_trades_its_own_book(tmp_path):

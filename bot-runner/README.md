@@ -171,7 +171,11 @@ Hyperliquid trade with probability `probability` as an immediate-or-cancel
 order on the aggressor's side. A copy is sized to QCX-EUR's book, not the
 followed trade: at most `book_share` of the volume resting within its limit
 price and `max_size`, skipped when that is under `min_size` or would pass
-`max_position`.
+`max_position`. Price cap: copiers and takers skip a trade while QCX-EUR's
+best price on the side they would take is more than `max_deviation_bps`
+(default 50) from Hyperliquid's mid, and a copy's limit stays inside that
+band, so a stray quote (such as a bot quoting at a seed price) is never
+taken.
 
 ## Checks
 

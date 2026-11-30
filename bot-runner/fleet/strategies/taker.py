@@ -7,7 +7,9 @@ average is above the slow one by ``entry_bps`` and short when below;
 moves toward the target position ``size`` at a time with immediate-or-cancel
 orders on this exchange, priced ``slippage_bps`` through the followed best
 price, at most once per ``cooldown_seconds``. It trades only while it follows
-the external market, never on the exchange's own book.
+the external market, never on the exchange's own book. Price cap: it skips a
+trade while this exchange's best price on the side it would take is more than
+``max_deviation_bps`` from the followed mid (a stale or broken quote).
 
 The launcher sets ``PARAMS`` per bot (appended to this file); anything not
 given takes its value from ``DEFAULTS``.
@@ -28,6 +30,7 @@ DEFAULTS = {
     "max_position": "0.05",  # BTC, either way
     "slippage_bps": 10,
     "cooldown_seconds": 5,
+    "max_deviation_bps": 50,  # this exchange's best price from the followed mid
 }
 PARAMS: dict = {}
 
@@ -48,6 +51,7 @@ class FleetTaker(BaseStrategy):
         self.max_position = Decimal(str(p["max_position"]))
         self.slippage = Decimal(str(p["slippage_bps"])) * BPS
         self.cooldown = float(p["cooldown_seconds"])
+        self.max_deviation = Decimal(str(p["max_deviation_bps"])) * BPS
         self.fast: float | None = None
         self.slow: float | None = None
         self.started_at = None
@@ -117,7 +121,21 @@ class FleetTaker(BaseStrategy):
             side, reference = Side.SELL, book.best_bid.price * (1 - self.slippage)
         else:
             return None
+        if self.off_market(side, ctx):
+            return None
         # Rounded toward a worse price, so the limit never undercuts the slippage.
         price = ctx.instrument.align_price(reference, side.opposite)
         self.traded_at = ctx.now
         return Place(side, price, size, TimeInForce.IOC)
+
+    def off_market(self, side: Side, ctx) -> bool:
+        """This exchange's best price to take is too far from the followed mid."""
+        mine = (
+            ctx.exchange_book.best_ask
+            if side is Side.BUY
+            else ctx.exchange_book.best_bid
+        )
+        mid = ctx.book.mid
+        if mine is None or mid is None:
+            return False  # nothing to take; the IOC order simply expires
+        return abs(mine.price - mid) > mid * self.max_deviation
