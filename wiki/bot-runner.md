@@ -222,10 +222,18 @@ no longer in the file; identical repeated starts are ignored by the engine.
 Decided 2026-11-30, measured on the dev stack: the spread was over 10 ticks
 half the time (median 99 ticks) because makers left a filled quote unreplaced
 and requoted by cancelling, waiting for every cancel, then quoting, two action
-latencies without quotes. Makers now replace quotes in one action list and
-requote on a fill, and the three tick-tight makers ladder three levels a tick
-apart with a start-command latency override (`action_latency_ms`, 10-60 ms)
-while the rest keep 100-1500 ms.
+latencies without quotes. Makers now requote incrementally in one action list
+(keeping quotes already at a wanted price), also on their own fills, and
+quote post-only: tick-tight makers that briefly disagreed on the fair price
+were trading with each other and sweeping the top. The three tick-tight
+makers ladder three levels a tick apart (0.05-0.2 BTC), requote on any move,
+and use a start-command latency override (`action_latency_ms`, 10-60 ms)
+while the rest keep 100-1500 ms; operator engines pace REST at 100/s
+(`MAX_REQUESTS_PER_SECOND`). Measured after: median 4 ticks (0.07 bps), 1-2
+ticks about 45% of the time, still over 30 ticks about 10-25% of the time
+depending on volatility. Open: QCX-EUR's 0.1 EUR tick is ~0.017 bps, while
+Hyperliquid's mid moves tens of ticks per update, so a spread of a few ticks
+is hard to hold; a coarser tick or less taking flow would tighten it.
 Decided 2026-11-30: 5 makers (`qm-*`) price off QCX-EUR's own book, leaving
 out their own quotes, so they react to participants; 5 copiers (`cp-*`)
 repeat random Hyperliquid trades on QCX-EUR, each copy sized to QCX-EUR's book

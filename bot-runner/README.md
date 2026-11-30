@@ -166,11 +166,13 @@ name another). Both trade only while following
 Hyperliquid; on the exchange's own book the makers leave their quotes and the
 takers pause. Makers quoting in bps show one level each. The three
 tick-tight makers (`mm-04`, `mm-10`, `mm-13`) hold the spread: three levels a
-tick apart (`level_step_ticks`), a 0.5 BTC position limit, and their own
-`action_latency_ms = [10, 60]` instead of the engine's 100-1500 ms. A maker
-requotes when the fair price moves, its quotes age, or one is filled, by
-cancelling and placing in one go, so its quotes never leave the book while
-cancels confirm.
+tick apart (`level_step_ticks`) of 0.05-0.2 BTC, a 1 BTC position limit,
+requoting on any move (`requote_bps = 0`), and their own
+`action_latency_ms = [10, 60]` instead of the engine's 100-1500 ms. Makers
+requote incrementally (keep quotes already at a wanted price, cancel the
+rest, place what is missing, in one go), also on their own fills, and quote
+post-only: a ladder that would reach someone else's quote is held a tick
+behind it and re-evaluated on every refresh until it no longer is.
 
 Two more groups trade QCX-EUR: 5 makers `qm-01`..`qm-05` on the same strategy
 with `reference = "exchange"`, priced off QCX-EUR's own book (others' quotes,
