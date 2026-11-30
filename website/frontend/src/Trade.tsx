@@ -6,7 +6,7 @@
  */
 import { CandleChart, intervalLabel } from './Charts';
 import { cx, money, number } from './styles';
-import { BookRows, FillRows, OrderRows, OrderTicket } from './Trading';
+import { BookBody, FillRows, OrderRows, OrderTicket } from './Trading';
 import { useSource } from './trading/context.tsx';
 import type { Decimal } from './trading/decimal.ts';
 import { add, cmp, mul, sub, toNumber } from './trading/decimal.ts';
@@ -152,9 +152,7 @@ export function Trade({ active }: { active: boolean }) {
                   </th>
                 </tr>
               </thead>
-              <tbody id="asks">
-                <BookRows side="asks" />
-              </tbody>
+              <BookBody side="asks" />
             </table>
             <BookSpread quote={quote} />
             <table className={cx('book-table')}>
@@ -168,9 +166,7 @@ export function Trade({ active }: { active: boolean }) {
                   <th>{`Total ${base}`}</th>
                 </tr>
               </thead>
-              <tbody id="bids">
-                <BookRows side="bids" />
-              </tbody>
+              <BookBody side="bids" />
             </table>
           </div>
         </article>
