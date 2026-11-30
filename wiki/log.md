@@ -1,6 +1,78 @@
 # Wiki Update Log
 
+## 2026-11-30
+
+* **Stacks reconciled with main**: Combined the exchange and website stacks with the planning pages recorded on `main`. Where both described the same topic, the implemented stack text wins; the Coinbase comparison, dependency map, executive summary and website requirement pages are kept as recorded. The public demo is at <https://quant.jakubkucera.dev/>, replacing the planned `quant.jakubkuceradev.cz` deployment note.
+
+* **Two-track executive summary**: Added [executive-summary.html](executive-summary.html) outlining the proposed two-track competition vision (Offline Checker Leaderboard as primary entrypoint with fluent hosted promotion, plus Live Exchange Leaderboard as differentiator supporting self-hosted compute) and its theoretical module boundaries.
+
+## 2026-11-15
+
+* **Website performance**: Live market and account loads are now bounded by what the screen shows, not by exchange history. The chart shows the last 60 one-minute candles, updated per live trade. Strip statistics cover the same window ("1H" instead of "SESSION"). Trading needs only the instrument, book snapshot and account; price history has its own loading and unavailable states. The account keeps every resting order plus the 50 most recent closed orders and 50 most recent fills, becomes ready after `/account/snapshot` (30 s timeout), and loads fill history in the background. The session publishes at most one view per animation frame, and components subscribe to the slices they display. The chart now loads from the exchange's `GET /candles` (one-minute buckets kept in memory, rebuilt at startup) in one request started with the page, instead of trade pages. Exchange-side statistics and a bounded account snapshot remain proposed, not implemented.
+
+## 2026-11-14
+
+* **Exchange durability level**: The store now uses `synchronous=NORMAL` instead of `FULL`. Process crashes still lose nothing; an OS crash or power loss may lose the most recent commits, accepted for this exchange to drop one fsync per command.
+
+* **Deployment images**: Added the `website` image (Caddy serving the live frontend and forwarding `/exchange/*`, including WebSockets, to `EXCHANGE_UPSTREAM` and `/website/*` to `WEBSITE_BACKEND_UPSTREAM`) and the GHCR publish workflow. The website-backend image provides a state directory owned by its user. The root Compose stack and the `container` CI job now cover all three images, including forwarding with the prefix stripped. The wiki records only the image contract; VM deployment lives in the operator's private infrastructure repository.
+
+* **House agents ranked**: Three operator-run funded competitors (`Kai`, `Lena`, `Max`) appear in rankings on purpose; the unlimited-funding invariant now covers liquidity bots only.
+
+## 2026-11-10
+
+* **Market news (website)**: Added the public News view: live items newest first with tags, body and an event countdown, plus an unread badge on the navigation entry (tab memory only; backlog counts until opened). The live client subscribes to `news` on its own socket so feed failures never stale the market.
+
+* **Live rankings (frontend)**: Leaderboard and Overview show website-backend standings, the caller's valuation, profit, rank, neighbourhood and performance history in live mode through a `/website` proxy; failures or standings older than 3 minutes show the unavailable states. The live acceptance harness gives each exchange a persistent store, and the restart copy now says the account was restored (the persistence TODO is resolved).
+
+* **Competition service (website backend)**: Decided and implemented rankings: plain return on a 5-minute time-weighted mid mark, continuous plus Europe/Prague calendar week/month/year, baselines at the boundary or at creation for late joiners, eligibility for funded accounts with a fill in the period, shared ranks for ties, frozen final standings, a 10-minute value series kept one year, a backend SQLite store with online backup, and public and authenticated `/competition/*` routes.
+
+* **Account observations**: Added the operator-granted `observe_accounts` permission and `GET /accounts`, listing every account's funding, creation time, total cash/asset and fill count at one commit for the website backend's rankings. The store records each account's `created_at` (schema version 2; version 1 stores are refused). Bot accounts are listed; consumers filter on `funding`.
+
+* **Exchange persistence**: Acknowledged commands are now durable. Each commit is written in one SQLite transaction (WAL, `synchronous=FULL`) before memory changes and before observations or the response; a failed write stops the exchange for recovery. Memory holds only the live book, balances and counters; history lives in the store. Restart restores the exact committed state, including queue priority and client IDs, with a new `process_id` and continuing commit IDs and watermarks. Persisted state wins over configuration; instrument or funding changes refuse startup. Stores are created only by `python -m virtual_exchange.admin init-store`, and `EXCHANGE_STATE_DIR` is required with trading. The website restart copy is a recorded TODO. Zero-fill terminal orders are pruned after 7 days (lookups then return not-found and the client UUID is free); `backup-store` and `restore-store` admin commands, the Compose volume `exchange-state` and `restart: unless-stopped` cover operations.
+
+* **Market news (exchange)**: Added the operator-granted `publish_news` permission, `POST /news`, public newest-first `GET /news` with the standard cursor/high-watermark paging, and the public `news` WebSocket channel whose sequence equals the item count for exact recovery. News is in memory, creates no trading commit, accepts past `event_at`, and rejects whitespace-only headlines.
+
+* **Exchange bot support**: Added IOC time in force, the maker side on public trades, and operator-configured unlimited-funding accounts whose cash and asset may go negative. Decided bot exclusion from rankings: the website ranks only `funded` accounts using the exchange-published funding policy, with every operator bot configured `unlimited`; publication comes with the ranking data slice. The bot-funding tradeoff is decided.
+
+## 2026-11-09
+
+* **Private market repository**: Created private `virtual-exchange-market` for the bot population, bot authentication details, and the unpublished price model. The price model stays with the bots unless access needs diverge.
+
 ## 2026-11-07
+
+* **Live browser–exchange integration**: The frontend now trades live: same-origin `/exchange` proxy to `EXCHANGE_URL`, token in tab memory, public book/trades, own orders/fills/balances, limit submit/cancel with client-ID reconciliation, reconnect and restart recovery. Live is the default build; `--mode mock` keeps the demo. Documented cross-machine LAN use and the live acceptance suite.
+
+* **Client-actionable wire fixes**: Bearer failures now return `{"error": code}` like other exchange errors; `/account/snapshot` channel baselines are an object, matching WebSocket control messages; refused subscriptions close 4401/4403 with the error code as reason instead of the protocol-error 1008.
+
+* **Stream review fixes**: Subscriber limits now bound backlog rather than single bundles, so multi-part bundles over 1 MiB reach caught-up subscribers instead of forcing reconnects; heartbeats are queued behind earlier updates.
+
+* **REST review fixes**: Required canonical unsigned decimal amount strings, emitted plain decimal notation, added commit IDs to /book and /balances, and served /balances without copying order history.
+
+* **Funded exchange review fixes**: Bounded decimal digits/scale before exact arithmetic; made command cost independent of retained history through overlay candidates and paged history queries; added maker/taker `liquidity` to fills; book snapshots report their commit. History will move to storage with persistence instead of staying in memory.
+
+* **Matching result reason removed**: Dropped the unused `MatchingResult.cancellation_reason`; snapshot prevented/cancelled quantities already record why quantity was removed, for makers as well as incoming orders.
+
+* **Trading observations**: Added authenticated private/public WebSocket channels with settled post-commit bundles, gap-free snapshots, channel sequences, bounded queues, reconnect guidance, and cancellation-safe cleanup. Verified real Uvicorn HTTP/WebSocket trading and restart with synthetic credentials.
+
+* **Trading REST**: Connected configured funded exchange instances to submit/cancel, private account/recovery queries, and public book/trade observations. Added acceptance receipts, sanitized errors, and cursor/client-ID reconciliation.
+
+* **Funded exchange operations**: Added app-owned coordinated funding, exact settlement, candidate commit isolation, private queries, operator allocations, and account-scoped client-ID reconciliation. Network adapters follow in stacked changes.
+
+* **Matching alignment**: Adopted decrement-and-cancel with explicit prevented/remaining/cancelled quantities, terminal-cancellation errors, and generated exchange IDs separate from optional client metadata. Updated acceptance examples and retained earlier executions and maker priority.
+
+* **Authentication**: Added app-owned bearer authentication, hashed private configuration, independent read/trade permissions, and GET /identity. Documented restart-based credential changes and container configuration; trading and funding remain separate.
+
+* **Matching core**: Implemented the agreed sequential in-memory limit book, exact tick/lot arithmetic, immutable matching outcomes, cancellation, and cancel-newest self-trade prevention. Documented the internal contract and acceptance tests; account integration and participant trading remain deferred.
+
+* **Frontend review fixes**: Recorded the agreed live-trading routing (browser → same-origin proxy → exchange REST/WebSocket, token in tab memory only) in public interfaces. React mock now shows own open orders in public depth, applies the exchange's self-trade prevention, and derives last price/valuation from session executions. React fonts are bundled from `src/fonts/` instead of the frozen `design/` folder. Corrected the documented Node version.
+
+* **Frontend integration status**: Marked every React source module/component with mocked backend/frontend responsibilities and implemented UI behavior; added a component replacement map to distinguish visual completeness from real API integration. Navbar rendering was compared with the HTML reference; the user confirmed it can stay unchanged.
+
+* **React website preview**: Migrated the four approved views into React with headless Mantine controls, CSS Modules, accessible SVG charts, hash navigation, and typed local order/credential state. Preserved the HTML reference, added shared state regressions and desktop/mobile browser checks/screenshots, and retained fixture-only service boundaries.
+
+* **Frontend foundation**: Added a separately buildable React/TypeScript/Vite app with headless Mantine, CSS Modules, local fonts, fixture account tabs, locked current stable dependencies, and frontend CI/browser checks. Full view migration and backend integration remain pending.
+
+* **Approved website mock**: Added the final responsive Overview, Trade, Leaderboard, and API / Account HTML design with QC/EUR fixtures, local trading/credential interactions, state tests, and desktop/mobile screenshots. Uses square corners, subtle shared panels, locally licensed club fonts, and club/social footer links. Only the final mock is included; React/TypeScript/Vite with headless Mantine is the agreed next implementation stack. Production services remain health-only.
 
 * **Deployment target**: Planned GHCR-published ARM64 images (exchange, website with same-origin API/WebSocket forwarding, website backend) run by Compose on the shared VM behind Caddy and Cloudflare. `main` pushes publish `:main`; manual runs publish branch tags for test deploys. VM pulls stay manual.
 
@@ -63,6 +135,7 @@
 * **Website audiences**: Established browser trading for casual participants and a competition dashboard for status, money, profit, statistics, and comparisons, including API-driven contenders. Detailed MVP scope and metrics remain open.
 
 * **Dependency diagram**: Added a self-contained HTML planning diagram with distinct coupling, contract, and integration lines. Recorded proposed work boundaries and unresolved contract gates without changing agreed architecture.
+
 
 * **Absolute imports**: Converted package imports to absolute paths and configured Ruff TID252 to reject all relative imports in both Python projects. Recorded the convention in AGENTS.md and the interface/development guides.
 

@@ -23,8 +23,7 @@ default policy.
 For the behaviors reviewed in [the reference comparison](/coinbase-reference.md),
 match Coinbase's self-trade default, cancellation semantics, order/client ID
 distinction, acceptance acknowledgment, and anonymous market-data linkage.
-Authentication is explicitly exempt and remains a project choice. This does
-not expand the first milestone beyond the agreed in-memory matching core.
+Authentication is explicitly exempt and remains a project choice.
 
 See the [reference comparison](/coinbase-reference.md) for verified alignment,
 deliberate differences, and documentation limits.
@@ -54,12 +53,18 @@ block the [first vertical slice](/development-priorities.md).
 
 Bots will populate the order book and try to steer prices toward realistic
 behavior through trading. Planned roles are market makers, speculators, retail
-traders, and whales. Strategies and special authentication details belong in a
-separate private repository.
+traders, and whales. Strategies, special authentication details, and the
+unpublished price model that decides where prices should go belong in the
+private `virtual-exchange-market` repository. Keeping the price model with the
+bots is the current default; a separate repository remains possible if access
+needs to differ.
 
 Bots obey essentially the same trading rules as participants, with effectively
-unlimited money as the main exception. How this funding is represented, whether
-it extends to asset inventory, and any other exceptions remain undecided.
+unlimited money as the main exception. The operator marks such accounts
+`funding: unlimited` in configuration; both cash and asset may then go negative
+while settlement records the net position. See
+[unlimited funding](/trading-slice.md#unlimited-funding). Other exceptions remain
+undecided.
 Special authentication does not yet imply any defined additional permissions.
 
 Whether bots use internal reference prices is unresolved. Such a reference
@@ -67,9 +72,8 @@ would be a bot strategy input, distinct from an executed market price.
 
 ## Interfaces still to define
 
-The [authentication milestone](/authentication.md) selects operator-provisioned
-bearer tokens, read/trade grants, and the same mechanism for bots. Exact trading
-endpoints, request limits, and bot funding/status details remain open.
-Market-data depth, history, and streaming versus
-polling are undecided, as are the initial participant interfaces. See
+Bots use the same [bearer tokens](/authentication.md), REST operations and
+WebSocket channels as participants ([funded trading](/trading-slice.md)), with
+operator-assigned [unlimited funding](/trading-slice.md#unlimited-funding).
+Request limits remain open. See
 [conceptual responsibilities](/project-scope.md#conceptual-responsibilities).

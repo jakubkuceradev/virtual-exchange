@@ -5,9 +5,11 @@ title: Development and Project Layout
 
 # Development and project layout
 
-The exchange and website backend each have a runnable health-only API,
-independent dependencies, tests, and an image. Trading and competition behavior
-are not implemented; the frontend remains a placeholder.
+The exchange has health and authenticated identity endpoints; the website
+backend has health and the competition service. Each owns its dependencies,
+tests, and image. Funded REST and WebSocket trading and rankings are implemented.
+The React + TypeScript + Vite / headless Mantine frontend trades live against
+the exchange through a same-origin proxy, with the fixture demo kept as a mode.
 
 ## Local setup
 
@@ -26,8 +28,18 @@ curl http://127.0.0.1:8000/health
 ```
 
 Expect HTTP 200 and `{"status":"ok"}`. Health reports API liveness only.
-Unknown routes, including orders and generated API docs, return 404. Ctrl+C
-stops the server. No credentials, database, or private bot repository are needed.
+Unknown routes and generated API docs return 404. Trading/private routes require
+configured allocations, credentials and an initialised store; see
+[funded trading](/trading-slice.md) and [persistence](/persistence.md):
+
+```sh
+export EXCHANGE_STATE_DIR="$HOME/.local/state/virtual-exchange"   # any directory
+mkdir -p "$EXCHANGE_STATE_DIR"
+uv run --project exchange --locked python -m virtual_exchange.admin init-store
+```
+
+Ctrl+C stops the server. Health needs no credentials, store or private bot
+repository.
 Dependency installation needs network access; normal runtime does not.
 
 Choose a different address or port with Uvicorn flags:
@@ -37,8 +49,53 @@ uv run --project exchange --locked uvicorn virtual_exchange.api:create_app --fac
 ```
 
 Keep loopback binding for local development. Uvicorn reports invalid arguments
-and bind failures with nonzero exit status. No separate application configuration
-or environment-file loader exists yet.
+and bind failures with nonzero exit status. The exchange reads private
+authentication configuration selected by EXCHANGE_AUTH_CONFIG; see [authentication](/authentication.md). No environment-file
+loader is provided.
+
+## Website frontend
+
+Use Node 26.13.0 LTS (pinned in website/frontend/.nvmrc). From website/frontend,
+run `npm ci`, then `npm run dev` (live; forwards `/exchange/*` to `EXCHANGE_URL`,
+default `http://127.0.0.1:8000`) or `npm run dev:mock` (fixture demo, no backend).
+Open http://127.0.0.1:5173/ and enter an exchange token on API / Account.
+
+Two participants on separate machines can share one exchange. The operator binds
+the exchange to the LAN with private configs, for example
+`EXCHANGE_AUTH_CONFIG=/private/auth.json EXCHANGE_TRADING_CONFIG=/private/trading.json
+uv run --project exchange --locked uvicorn virtual_exchange.api:create_app --factory
+--host 0.0.0.0 --port 8000`; each participant runs
+`EXCHANGE_URL=http://<operator-host>:8000 npm run dev` and opens their own
+loopback URL. This is plain HTTP for a trusted local network only: no TLS or
+production hosting. Two isolated browser contexts on one machine exercise the
+same behavior.
+
+`npm run check`, `npm run typecheck` and `npm test` (unit tests for decimals,
+protocol, market/account reducers, session recovery and commands) run without a
+browser. `npm run build:mock && npm run test:browser` runs the mock UI suite;
+`npm run build && npm run test:live` starts real exchanges with synthetic
+tokens behind the live preview proxy and drives two browser contexts through
+trading, reconnect, and restart. CI runs both. See the
+[frontend guide](../website/frontend/README.md) for ports.
+
+## Website design preview
+
+From the repository root, use Python's static server:
+
+```sh
+python3 -m http.server 4173 --bind 127.0.0.1 --directory website/frontend/design
+```
+
+Open http://127.0.0.1:4173/. Overview, Trade, Leaderboard, and API / Account
+use fictional sample data and disposable local interactions; no backend is
+needed. Reload resets the demo. Add `?scenario=no-trades#trade` to review empty
+market/account observation states. Ctrl+C stops the server.
+
+The [frontend README](../website/frontend/README.md) links desktop/mobile
+screenshots and describes sample interactions and unresolved production policies.
+With Node 26.13+ (see `.nvmrc`), run `node --test website/frontend/tests/demo.test.mjs` for the
+focused demo-state tests. These do not establish real exchange integration.
+The HTML mock state checks also run in frontend CI; screenshot review is manual.
 
 ## Website backend
 
@@ -52,8 +109,40 @@ curl http://127.0.0.1:8001/health
 ```
 
 GET /health returns HTTP 200 and `{"status":"ok"}` without connecting to the
-exchange. Unknown routes and /leaderboard return 404; no competition results
-are fabricated. Ctrl+C stops the backend. Its initializer contains no functions.
+exchange. Ctrl+C stops the backend. Its initializer contains no functions.
+
+### Competition service
+
+Rules are in [competition](/competition.md). Without `WEBSITE_STATE_DIR` the
+competition routes return 503 `competition_unavailable`. To enable them:
+
+```sh
+export WEBSITE_STATE_DIR="$HOME/.local/state/pqc-website"   # any directory
+mkdir -p "$WEBSITE_STATE_DIR"
+uv run --project website/backend --locked python -m pqc_website.admin init-store
+export WEBSITE_EXCHANGE_TOKEN_FILE=/private/observer.token  # one line: the raw token
+export WEBSITE_EXCHANGE_URL=http://127.0.0.1:8000           # the default
+```
+
+The token needs only the exchange's `observe_accounts` grant
+([authentication](/authentication.md)); keep its file private. The backend
+never creates its store, so a missing volume fails startup instead of starting
+fresh rankings, and one process holds `website.lock`. Back up while running
+with `python -m pqc_website.admin backup-store DEST` (`VACUUM INTO`, one
+consistent copy). Restore by stopping the backend and copying a backup to
+`website.sqlite3` in an empty state directory.
+
+| Route | Result |
+| --- | --- |
+| GET /competition/leaderboard | public; `computed_at` and per period `start`, `end`, `participant_count`, `rows` of `rank`, `account_id`, `return_percent` |
+| GET /competition/standings?period= | public; frozen finished periods, newest first, with `local_start` |
+| GET /competition/standings/{period}/{local_start} | public; one period's frozen rows |
+| GET /competition/me | caller's exchange bearer token (checked with exchange `/identity`); `value`, `funding` and per period `return_percent`, `baseline_value`, `rank` or null with `unranked_reason`, `participant_count` and `neighbourhood` (two ranks either side) |
+| GET /competition/me/series | caller's `{at, value}` every 10 minutes for up to one year |
+
+Current rankings return 503 `rankings_unavailable` before a mark exists or
+when the last successful tick is over 120 s old. Frozen standings stay
+available. Values are decimal strings in the quote currency.
 
 ## Version baseline
 
@@ -101,22 +190,29 @@ Install Docker Engine and its Compose plugin. From the project root:
 docker compose up --build --wait
 curl http://127.0.0.1:8000/health
 curl http://127.0.0.1:8001/health
+curl http://127.0.0.1:8080/exchange/health
 docker compose down
 ```
 
 To change the host port on a POSIX shell:
 
 ```sh
-PORT=18000 WEBSITE_BACKEND_PORT=18001 docker compose up --build --wait
+PORT=18000 WEBSITE_BACKEND_PORT=18001 WEBSITE_PORT=18080 docker compose up --build --wait
 ```
 
-Compose builds exchange/ and website/backend/, publishing both to host loopback
-on ports 8000 and 8001 by default. Each API listens on all interfaces inside
-its container, runs as an unprivileged user, installs locked runtime dependencies,
-and has an HTTP healthcheck. There are no volumes, credentials, or databases.
+Compose builds exchange/, website/backend/ and the production website image
+from website/frontend/, publishing them to host loopback on ports 8000, 8001 and
+8080 by default. The website forwards `/exchange/*` and `/website/*` to the
+exchange and website-backend services. Each API listens on all interfaces
+inside its container, runs as an unprivileged user, installs locked runtime dependencies,
+and has an HTTP healthcheck. The default stack has no credentials or trading
+configuration. The API mounts the named volume `exchange-state` at
+`/var/lib/virtual-exchange` (`EXCHANGE_STATE_DIR`) and restarts unless stopped.
+Store initialisation, backup and restore are in [persistence](/persistence.md). Optional private auth configuration uses a read-only bind mount; see [authentication](/authentication.md).
 Neither health endpoint depends on the other service. Build needs
 network access to registries and package sources; runtime needs no external
-service. This is local scaffolding, not production deployment configuration.
+service. This is local scaffolding, not deployment configuration; the images'
+runtime contract is in [deployment images](/deployment.md).
 
 For Docker without Compose:
 
@@ -127,37 +223,38 @@ docker run --rm --name virtual-exchange-local -p 127.0.0.1:8000:8000 virtual-exc
 
 Stop that container from another terminal with `docker stop virtual-exchange-local`.
 
-## Deployment target (planned)
+## Public demo
 
-The site will run at `quant.jakubkuceradev.cz` on the operator's existing ARM64 VM, shared with another
-Compose-managed site. A host-level Caddy reverse proxy routes hostnames to
-containers, and Cloudflare terminates public TLS in front of the VM. GitHub
-Actions will publish `linux/arm64` images to GHCR: `:main`/`:<sha>` on pushes to
-`main`, and branch/sha tags on manual runs from other branches, so unreviewed
-integration work can be test-deployed without moving `:main`. The planned
-`website` image serves the frontend and forwards the exchange API and WebSockets
-same-origin, making it the single public entry point. Deploying a new exchange
-image resets the in-memory market. Pull and restart on the VM stay manual.
+The public demo runs at <https://quant.jakubkucera.dev/>. This repository owns
+only the [image contract](/deployment.md); where and how the images run lives
+in the operator's private infrastructure repository. GitHub Actions publish
+`linux/arm64` images to GHCR on pushes to `main`, and pulling them onto the VM
+is manual.
 
 ## Layout and ownership
 
 | Location | Responsibility and status |
 | --- | --- |
-| exchange/src/virtual_exchange/api.py | FastAPI factory and health route |
+| exchange/src/virtual_exchange/api.py | FastAPI factory, health, and authenticated identity routes |
 | exchange/src/virtual_exchange/types/ | Public dataclasses/enums; no imports from callable interfaces |
-| exchange/src/virtual_exchange/auth.py | Callable authentication interface stubs |
-| exchange/src/virtual_exchange/exchange/interface.py | Callable trading interface stubs; __init__.py only re-exports them |
+| exchange/src/virtual_exchange/auth.py | Configured token authentication and permission checks |
+| exchange/src/virtual_exchange/exchange/service.py | Coordinated funded operations and consistent observations |
 | exchange/src/virtual_exchange/market_data.py | Callable market-data interface stubs |
 | exchange/tests/ | HTTP checks against the actual application |
 | exchange/pyproject.toml, exchange/uv.lock | Independent Python packaging, dependencies, and tool configuration |
 | exchange/Dockerfile, exchange/.dockerignore | Exchange image and build context |
 | website/backend/src/pqc_website/api.py | Independent website API factory and health example |
 | website/backend/tests/, pyproject.toml, uv.lock, Dockerfile | Backend-owned checks, dependencies, and image |
-| website/frontend/ | Public responsibility outline; no framework/runtime yet |
-| compose.yaml, .github/workflows/ | Shared local startup and CI |
+| website/frontend/src/, package.json, package-lock.json | React/headless Mantine views, independent npm dependencies and Vite build |
+| website/frontend/e2e/ | Production browser interaction checks |
+| website/frontend/design/, tests/, previews/ | Buildless HTML design preview, focused state checks, and desktop/mobile screenshots |
+| website/frontend/Dockerfile, Caddyfile | Production website image: static build plus `/exchange` forwarding |
+| compose.yaml, .github/workflows/ | Shared local startup, CI, and GHCR image publishing |
 | wiki/ | Project knowledge and offline visual overview |
 
-The exchange and website backend run independently. The frontend will receive
-its own dependencies, tests, and build configuration when its stack is chosen.
+The exchange, website backend, and frontend build/run independently. The React
+preview and HTML reference use fixtures; production service integration remains
+pending.
 See [public interfaces](/public-interfaces.md) for operations and dependency
-boundaries. Internal exchange modules remain unspecified.
+boundaries. Funded operations and live delivery share one configured exchange
+instance; run one Uvicorn worker, the store's only writer.
