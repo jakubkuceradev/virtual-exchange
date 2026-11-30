@@ -15,6 +15,12 @@ after the cut (a thin or empty book) is skipped, as is one that would take
 the position beyond ``max_position``; a bot at its limit only copies trades in
 the other direction.
 
+Price cap: a copy is skipped when this exchange's best price on the side it
+would take is more than ``max_deviation_bps`` from the followed market's mid
+(a stale or broken quote, such as a bot quoting at a seed price), and its
+limit never goes beyond that band, so it can only trade near the followed
+price.
+
 The launcher sets ``PARAMS`` per bot (appended to this file); anything not
 given takes its value from ``DEFAULTS``.
 """
@@ -32,6 +38,7 @@ DEFAULTS = {
     "max_position": "0.2",  # BTC, either way
     "slippage_bps": 5,
     "book_share": "0.3",  # of the volume this exchange shows within the limit
+    "max_deviation_bps": 50,  # from the followed mid, for the best price and limit
     "seed": None,  # fixes the dice, for tests
 }
 PARAMS: dict = {}
@@ -49,6 +56,7 @@ class FleetCopier(BaseStrategy):
         self.max_position = Decimal(str(p["max_position"]))
         self.slippage = Decimal(str(p["slippage_bps"])) * BPS
         self.book_share = Decimal(str(p["book_share"]))
+        self.max_deviation = Decimal(str(p["max_deviation_bps"])) * BPS
         self.dice = random.Random(p["seed"])
 
     def on_ob_change(self, book, ctx):
@@ -67,8 +75,13 @@ class FleetCopier(BaseStrategy):
         levels = book.asks if side is Side.BUY else book.bids
         if not levels:
             return None
+        mid = ctx.book.mid  # the followed market's
+        if mid is None or abs(levels[0].price - mid) > mid * self.max_deviation:
+            return None
         sign = 1 if side is Side.BUY else -1
+        band = mid * (1 + sign * self.max_deviation)
         reference = levels[0].price * (1 + sign * self.slippage)
+        reference = min(reference, band) if side is Side.BUY else max(reference, band)
         # Rounded toward a worse price, so the limit never undercuts the slippage.
         price = ctx.instrument.align_price(reference, side.opposite)
         size = ctx.instrument.align_quantity(

@@ -223,7 +223,11 @@ Decided 2026-11-30: 5 makers (`qm-*`) price off QCX-EUR's own book, leaving
 out their own quotes, so they react to participants; 5 copiers (`cp-*`)
 repeat random Hyperliquid trades on QCX-EUR, each copy sized to QCX-EUR's book
 (at most a share of the volume within its limit) because Hyperliquid's trades
-are far larger than this book can absorb.
+are far larger than this book can absorb. Copiers and takers also skip
+trading while QCX-EUR's best price to take is more than 50 bps (default) from
+Hyperliquid's mid, and a copy's limit stays in that band: a participant's bot
+quoting at a seed price on an empty book was being bought at 100.5 while the
+market was ~58,300.
 The first fleet is 15 market makers and 15 directional takers on QCX-EUR,
 following Hyperliquid with parameters generated once and edited by hand
 (`bot-runner/README.md`). Decided 2026-11-29: the market should show a
