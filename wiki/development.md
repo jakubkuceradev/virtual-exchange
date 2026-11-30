@@ -223,6 +223,14 @@ docker run --rm --name virtual-exchange-local -p 127.0.0.1:8000:8000 virtual-exc
 
 Stop that container from another terminal with `docker stop virtual-exchange-local`.
 
+## Public demo
+
+The public demo runs at <https://quant.jakubkucera.dev/>. This repository owns
+only the [image contract](/deployment.md); where and how the images run lives
+in the operator's private infrastructure repository. GitHub Actions publish
+`linux/arm64` images to GHCR on pushes to `main`, and pulling them onto the VM
+is manual.
+
 ## Layout and ownership
 
 | Location | Responsibility and status |

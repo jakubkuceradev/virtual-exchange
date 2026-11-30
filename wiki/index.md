@@ -15,7 +15,9 @@ Project scope, development priorities, and requirements maintained here; the REA
 - [Public interfaces](public-interfaces.md) — Experimental contracts, public types, current status, live/mock frontend modes, exchange proxy routing, and frontend stack.
 - [Development setup](development.md) — Exchange/backend startup, live/mock frontend, cross-machine LAN use, checks, and containers.
 - [Deployment images](/deployment.md) — Runtime contract of the three images, `/exchange` forwarding, and GHCR publishing.
+- [Executive summary](executive-summary.html) — High-level two-track vision (Offline Checker + Live Exchange leaderboards) and theoretical module boundaries.
 - [Visual overview](overview.html) — Dark visual document with module interactions and the first vertical slice.
+- [Development dependencies](dependencies.html) — Proposed parallel work areas, dependency strengths, and contract gates.
 - [Project scope](project-scope.md) — Purpose, public/private boundaries, conceptual responsibilities, and current status.
 - [Matching core](/matching-core.md) — Live limit book, decrement-and-cancel, identities, and verification.
 - [Development priorities](development-priorities.md) — Vertical slices and the first working trading flow.
@@ -23,6 +25,9 @@ Project scope, development priorities, and requirements maintained here; the REA
 - [Exchange tradeoffs](exchange-tradeoffs.md) — Recommendations weighing first-slice realism against complexity; not yet agreed.
 - [Architecture principles](architecture-principles.md) — Agreed public boundaries and principles for independent change.
 - [Competition](competition.md) — Return metric, time-weighted mark, Prague calendar periods, baselines, eligibility and frozen standings.
+- [Coinbase reference comparison](coinbase-reference.md) — Adopted behavioral alignment, authentication exception, and evidence limits.
+- [Participant website](website.md) — Dashboard/trading requirements and HTML designs agreed before live integration.
+- [Live website integration](website-exchange-integration.md) — Browser authentication, live trading scope, and recovery requirements.
 
 ## System
 

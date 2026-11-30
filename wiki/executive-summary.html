@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Virtual Exchange: executive summary</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #07080c;
+      --surface: #0d0f15;
+      --ink: #e9ebf1;
+      --muted: #a0a5b5;
+      --line: #292d3c;
+      --accent: #aaaaff;
+      --edge: #8187b5;
+      --node: #11141e;
+      --node-border: #394056;
+      --core: #191935;
+      --core-border: #7474f5;
+      --bot: #211c17;
+      --bot-border: #ad895b;
+      --live: #122120;
+      --live-border: #4aa39a;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 system-ui, -apple-system, sans-serif; }
+    main { max-width: 960px; margin: auto; padding: 48px 24px 64px; }
+    header {
+      background-image: linear-gradient(#ffffff04 1px, transparent 1px), linear-gradient(90deg, #ffffff04 1px, transparent 1px);
+      background-size: 28px 28px;
+      border-bottom: 1px solid var(--line);
+      padding-bottom: 24px;
+    }
+    h1 { font-family: "Space Grotesk", "Segoe UI", sans-serif; font-size: clamp(2rem, 5vw, 3rem); letter-spacing: -.04em; margin: 6px 0 10px; line-height: 1.15; }
+    h2 { font-size: 1.22rem; margin: 0 0 10px; letter-spacing: -.01em; }
+    h3 { font-size: 1rem; margin: 0 0 6px; }
+    p { margin: 8px 0; }
+    ul { margin: 8px 0 0; padding-left: 18px; }
+    li { margin: 5px 0; }
+    code { font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace; font-size: .88em; color: var(--ink); }
+    .lead { font-size: 1.05rem; max-width: 70ch; }
+    .eyebrow, .number, .tag {
+      font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+      text-transform: uppercase;
+      letter-spacing: .1em;
+      font-size: .74rem;
+      color: var(--accent);
+      font-weight: 650;
+    }
+    .tag {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 4px;
+      border: 1px solid var(--core-border);
+      background: var(--core);
+      margin-bottom: 10px;
+    }
+    .tag.live {
+      color: #8ee0d6;
+      border-color: var(--live-border);
+      background: var(--live);
+    }
+    .muted, figcaption { color: var(--muted); font-size: .9rem; }
+    section { margin-top: 36px; }
+    .tracks { display: grid; grid-template-columns: repeat(2, 1fr); gap: 20px; margin-top: 16px; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 20px 22px;
+    }
+    .card.primary { border-color: var(--core-border); }
+    .card.live { border-color: var(--live-border); }
+    .card ul { color: var(--muted); font-size: .92rem; }
+    .steps {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 16px;
+      background: var(--core);
+      border: 1px solid var(--core-border);
+      border-radius: 8px;
+      margin-top: 16px;
+    }
+    .steps span { flex: 1; text-align: center; font-size: .92rem; }
+    .steps span small { display: block; color: var(--muted); font-size: .78rem; margin-top: 2px; }
+    .steps b { color: var(--accent); font-family: "JetBrains Mono", monospace; }
+    figure { margin: 16px 0 0; }
+    .diagram { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+    svg { display: block; width: 100%; min-width: 700px; height: auto; }
+    svg text { font-family: system-ui, -apple-system, sans-serif; fill: var(--ink); font-size: 14px; }
+    svg .small { font-size: 11.5px; fill: var(--muted); }
+    svg .label { font-family: "JetBrains Mono", Consolas, monospace; font-size: 11px; fill: var(--accent); text-transform: uppercase; letter-spacing: .08em; }
+    svg .box { fill: var(--node); stroke: var(--node-border); }
+    svg .core { fill: var(--core); stroke: var(--core-border); }
+    svg .live { fill: var(--live); stroke: var(--live-border); }
+    svg .private { fill: var(--bot); stroke: var(--bot-border); stroke-dasharray: 5 4; }
+    svg .edge { fill: none; stroke: var(--edge); stroke-width: 1.5; marker-end: url(#arrow); }
+    figcaption { margin-top: 8px; }
+    .parts { margin-top: 24px; }
+    .parts article {
+      padding: 18px 0;
+      border-top: 1px solid var(--line);
+    }
+    .parts article:last-child { padding-bottom: 0; }
+    .parts h3 { font-size: 1.05rem; margin: 0 0 6px; }
+    .parts p { font-size: .96rem; color: var(--muted); margin: 6px 0 0; max-width: 74ch; }
+    footer { margin-top: 40px; border-top: 1px solid var(--line); padding-top: 14px; font-size: .85rem; color: var(--muted); }
+    a { color: var(--accent); text-underline-offset: 3px; }
+    a:hover { color: #d1d1ff; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+    ::selection { background: #5b5bf0; color: white; }
+    @media (max-width: 720px) {
+      main { padding: 28px 16px 48px; }
+      .tracks { grid-template-columns: 1fr; }
+      .steps { flex-direction: column; }
+      .steps b { transform: rotate(90deg); }
+    }
+    @media print {
+      :root {
+        color-scheme: light;
+        --bg: white; --surface: #fafbff; --ink: #1b222c; --muted: #505b6b;
+        --line: #cfd5e0; --accent: #3434a8; --edge: #5d647a;
+        --node: #f3f5fa; --node-border: #aeb7c9;
+        --core: #eeeeff; --core-border: #6c6cc4;
+        --bot: #fff7eb; --bot-border: #ad895b;
+        --live: #ecf8f6; --live-border: #3d8c84;
+      }
+      body { background: white; }
+      main { padding: 0; }
+      .tag.live { color: #22665f; }
+      section, figure, .card { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <p class="eyebrow">Prague Quant Club · Executive summary</p>
+    <h1>Virtual Exchange</h1>
+    <p class="lead">A two-track trading competition built on one matching core. Participants start on an offline checker for fast feedback, then compete directly against each other on a 24/7 live exchange.</p>
+  </header>
+
+  <section aria-labelledby="goals-title">
+    <p class="number">01 / Why two tracks</p>
+    <h2 id="goals-title">Fast feedback on the checker, direct competition on the live book</h2>
+    <p>An offline checker gives participants fast, deterministic feedback without asking them to run a server. Its limits are fixed: canned market data, CPU-only sandboxes, and no interaction between teams.</p>
+    <p>A live exchange flips those tradeoffs. Participants share one order book and trade directly against each other as well as simulated bots, and teams that self-host can run GPUs, neural networks, or any language. Running both tracks as separate leaderboards on one matching core gives us both.</p>
+  </section>
+
+  <section aria-labelledby="tracks-title">
+    <p class="number">02 / Competition tracks</p>
+    <h2 id="tracks-title">Two leaderboards, one rule set</h2>
+    <div class="tracks">
+      <article class="card primary">
+        <span class="tag">Main entrypoint</span>
+        <h3>Offline checker leaderboard</h3>
+        <p class="muted">Deterministic evaluation with fast, detailed diagnostics.</p>
+        <ul>
+          <li>Upload a single file implementing the <code>Strategy</code> contract.</li>
+          <li>An isolated sandbox replays scenarios through the shared matching and ledger core.</li>
+          <li>Each run returns a PnL curve, fills, drawdown, inventory profile, and markout.</li>
+          <li>Verified uploads can be deployed directly to the hosted live runner without running a server.</li>
+        </ul>
+      </article>
+      <article class="card live">
+        <span class="tag live">Differentiator</span>
+        <h3>Live exchange leaderboard</h3>
+        <p class="muted">Continuous 24/7 market where teams trade against each other.</p>
+        <ul>
+          <li>Participants share one live order book with other teams and simulated bots. Every fill and quote affects other strategies.</li>
+          <li>Deploy an uploaded checker strategy through the managed live runner, or self-host any stack (GPUs, deep learning, compiled languages) over the REST and WebSocket API.</li>
+          <li>Ranked continuously and by period (weekly, monthly, yearly) without account resets.</li>
+        </ul>
+      </article>
+    </div>
+
+    <div class="steps" aria-label="Participant path: write a strategy, test on the offline checker, deploy hosted on the live exchange, or self-host a custom model">
+      <span>1. Write strategy<small>Shared Strategy contract</small></span>
+      <b aria-hidden="true">→</b>
+      <span>2. Offline checker<small>Fast diagnostics &amp; ranking</small></span>
+      <b aria-hidden="true">→</b>
+      <span>3. Hosted live deploy<small>Run upload on live book</small></span>
+      <b aria-hidden="true">→</b>
+      <span>4. Self-hosted live<small>Custom hardware via API</small></span>
+    </div>
+  </section>
+
+  <section aria-labelledby="arch-title">
+    <p class="number">03 / Module boundaries</p>
+    <h2 id="arch-title">One matching core, two runtimes, decoupled website</h2>
+    <p class="muted">Theoretical boundaries keep matching rules, market generation, execution runtimes, and scoring independent.</p>
+    <figure>
+      <div class="diagram">
+        <svg viewBox="0 0 920 600" role="img" aria-labelledby="arch-svg-title arch-svg-desc">
+          <title id="arch-svg-title">Two-track Virtual Exchange module boundaries</title>
+          <desc id="arch-svg-desc">Uploaded strategies run in the Offline Checker and can also be deployed to the Live Exchange through a managed adapter. Self-hosted bots connect directly to the Live Exchange API. Both runtimes call the same Matching Engine and Account Ledger core. Private Market and Bots supply offline scenarios and live liquidity. Both runtimes publish data to the Website Backend, which owns both leaderboards and serves the Frontend.</desc>
+          <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--edge)"/>
+            </marker>
+          </defs>
+
+          <!-- Top row -->
+          <rect class="box" x="30" y="22" width="240" height="66" rx="8"/>
+          <text x="150" y="50" text-anchor="middle">Uploaded strategy</text>
+          <text class="small" x="150" y="69" text-anchor="middle">Single file · Strategy contract</text>
+
+          <rect class="private" x="340" y="22" width="240" height="66" rx="8"/>
+          <text x="460" y="50" text-anchor="middle">Private market &amp; bots</text>
+          <text class="small" x="460" y="69" text-anchor="middle">Price model · bots · hidden scenarios</text>
+
+          <rect class="live" x="650" y="22" width="240" height="66" rx="8"/>
+          <text x="770" y="50" text-anchor="middle">Self-hosted bots</text>
+          <text class="small" x="770" y="69" text-anchor="middle">Any language, GPU, or model</text>
+
+          <!-- Edges from top row -->
+          <path class="edge" d="M120 88 V150"/>
+          <path class="edge" d="M210 88 V120 H560 V150"/>
+          <text class="small" x="318" y="113" text-anchor="middle">Optional hosted deploy</text>
+
+          <path class="edge" d="M410 88 V132 H250 V150"/>
+          <path class="edge" d="M510 88 V132 H670 V150"/>
+          <path class="edge" d="M770 88 V150"/>
+
+          <!-- Runtimes -->
+          <rect class="core" x="30" y="150" width="360" height="116" rx="8"/>
+          <text class="label" x="50" y="172">Track 1 · Offline</text>
+          <text x="210" y="199" text-anchor="middle">Offline checker &amp; sandbox</text>
+          <text class="small" x="210" y="219" text-anchor="middle">Offline adapter · simulated clock &amp; latency</text>
+          <text class="small" x="210" y="238" text-anchor="middle">Deterministic replay · run diagnostics</text>
+
+          <rect class="live" x="530" y="150" width="360" height="116" rx="8"/>
+          <text class="label" x="550" y="172" style="fill:#8ee0d6">Track 2 · Live</text>
+          <text x="710" y="199" text-anchor="middle">Live exchange service</text>
+          <text class="small" x="710" y="219" text-anchor="middle">Auth · REST &amp; WebSocket API · durability</text>
+          <text class="small" x="710" y="238" text-anchor="middle">Managed live adapter for uploaded strategies</text>
+
+          <!-- Shared core -->
+          <path class="edge" d="M210 266 V322 H290"/>
+          <path class="edge" d="M710 266 V322 H630"/>
+
+          <rect class="core" x="290" y="286" width="340" height="82" rx="8"/>
+          <text class="label" x="460" y="308" text-anchor="middle">Shared core</text>
+          <text x="460" y="331" text-anchor="middle">Matching engine + account ledger</text>
+          <text class="small" x="460" y="351" text-anchor="middle">In-memory · exact arithmetic · price-time priority</text>
+
+          <!-- Published outputs -->
+          <path class="edge" d="M140 266 V442"/>
+          <text class="small" x="152" y="408">Run reports &amp; scores</text>
+
+          <path class="edge" d="M780 266 V442"/>
+          <text class="small" x="632" y="408">Live market &amp; account data</text>
+
+          <!-- Website -->
+          <rect x="30" y="428" width="860" height="146" rx="8" fill="none" stroke="var(--node-border)"/>
+          <text class="label" x="50" y="451">Website &amp; competition</text>
+
+          <rect class="box" x="55" y="468" width="370" height="84" rx="8"/>
+          <text x="240" y="497" text-anchor="middle">Website backend</text>
+          <text class="small" x="240" y="518" text-anchor="middle">Both leaderboards · valuation · submission store</text>
+          <text class="small" x="240" y="536" text-anchor="middle">Consumes published facts only</text>
+
+          <path class="edge" d="M425 510 H495"/>
+
+          <rect class="box" x="495" y="468" width="370" height="84" rx="8"/>
+          <text x="680" y="497" text-anchor="middle">Frontend</text>
+          <text class="small" x="680" y="518" text-anchor="middle">Strategy upload · backtest report viewer</text>
+          <text class="small" x="680" y="536" text-anchor="middle">Leaderboards · live market &amp; trade views</text>
+        </svg>
+      </div>
+      <figcaption>Both runtimes call the same matching and ledger core. The website consumes published reports and market feeds without importing exchange internals.</figcaption>
+    </figure>
+
+    <div class="parts">
+      <article>
+        <h3>Matching &amp; ledger core</h3>
+        <p>Owns the order book, matching rules (price-time priority, resting-price execution, limit and immediate-or-cancel orders, cancellation, and self-trade prevention), and spot accounting (balances, pre-order reservations, and immediate fill settlement in exact tick and lot units).</p>
+        <p>Accepts order commands sequentially and returns complete state changes for orders, executions, and balances. It makes no network, storage, authentication, or wall-clock assumptions, so the offline checker can drive it deterministically at simulated speed while the live exchange wraps it for real-time trading.</p>
+      </article>
+      <article>
+        <h3>Strategy SDK &amp; adapters</h3>
+        <p>Defines the single participant contract: inbound callbacks for order-book updates, trades, market news, and private order events, paired with outbound order and cancel actions.</p>
+        <p>Two thin adapters implement this contract. The offline adapter feeds events synchronously from the checker with simulated latency, and the live adapter bridges the same callbacks to the live exchange API. Participants write a strategy once, test it offline, and promote it to hosted live trading without rewriting their code.</p>
+      </article>
+      <article>
+        <h3>Offline checker</h3>
+        <p>Main entrypoint for testing and ranking uploaded strategies. Runs submitted code in an isolated sandbox with fixed CPU, memory, and time limits, driving the shared matching core against hidden scenarios under a simulated clock.</p>
+        <p>Emits a deterministic run report on every submission: PnL curve, fills, traded volume, drawdown, inventory profile, and fill markout. This gives participants fast, repeatable feedback before they move to the live exchange.</p>
+      </article>
+      <article>
+        <h3>Live exchange</h3>
+        <p>Runs the 24/7 shared order book where teams trade directly against each other and simulated bots. Exposes authenticated REST endpoints for order commands, balances, and history, alongside WebSocket streams for live book, trade, news, and private order updates, with durable state across restarts.</p>
+        <p>Supports two participation paths: a managed runner that hosts promoted checker uploads with no server setup, and direct API access for self-hosted teams running custom languages, GPUs, or heavier models on their own hardware.</p>
+      </article>
+      <article>
+        <h3>Private market &amp; bots</h3>
+        <p>Lives in a separate private repository holding the unpublished price model, market-news triggers, and simulated bot population (market makers, takers, and larger liquidity movers).</p>
+        <p>Feeds both tracks without coupling to exchange internals. On the live exchange, bots trade through the public API to supply liquidity and changing regimes; on the offline checker, the same models generate hidden evaluation scenarios.</p>
+      </article>
+      <article>
+        <h3>Website</h3>
+        <p>Consumes published reports and market feeds from both runtimes without importing exchange internals or reading exchange storage directly.</p>
+        <p>Owns strategy upload and version management, the backtest diagnostics viewer, live market and trading views, and both independent leaderboards (offline benchmark rankings and continuous or period-based live rankings).</p>
+      </article>
+    </div>
+  </section>
+
+  <footer><a href="https://praguequantclub.org/">Prague Quant Club</a> · <a href="https://quant.jakubkucera.dev/">Virtual Exchange</a></footer>
+</main>
+</body>
+</html>
