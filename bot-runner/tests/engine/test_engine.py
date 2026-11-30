@@ -395,6 +395,17 @@ def test_action_latency_is_read_in_milliseconds(monkeypatch):
             parse_latency(bad)
 
 
+def test_request_pacing_is_set_per_engine(monkeypatch):
+    monkeypatch.setenv("EXCHANGE_URL", "http://x")
+    monkeypatch.setenv("REDIS_URL", "redis://x")
+    monkeypatch.setenv("BOT_TOKENS_DIR", "tokens")
+    assert EngineConfig.from_env().session("b", None).max_requests_per_second == 20
+    monkeypatch.setenv("MAX_REQUESTS_PER_SECOND", "100")
+    assert EngineConfig.from_env().session("b", None).max_requests_per_second == 100
+    monkeypatch.setenv("MAX_REQUESTS_PER_SECOND", "0")
+    assert EngineConfig.from_env().session("b", None).max_requests_per_second is None
+
+
 def test_the_engine_touches_its_heartbeat_file_while_running(tmp_path):
     alive = tmp_path / "alive"
     config = EngineConfig("http://x", "redis://x", heartbeat_file=alive)
