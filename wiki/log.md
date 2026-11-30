@@ -4,6 +4,8 @@
 
 * **Slower, shallower operator bots**: Sessions take an optional action latency (`SessionConfig.action_latency`, engine `ACTION_LATENCY` in ms as `MIN-MAX`): before sending an event's orders and cancels they wait a uniformly random time in that range. Fleet makers quoting in bps now show one level and the tick-tight makers two, about 18 book levels a side instead of 34. The dev stack's operators engine uses 20-150 ms.
 
+* **Redis survives restarts**: `redis/start.sh` deletes the previous run's `/tmp/users.acl` before writing it. The file is owned by `redis` after the first start, and with `fs.protected_regular=2` (sticky `/tmp`) root could not reopen it, so every container restart failed with "Permission denied" and Redis restart-looped.
+
 ## 2026-11-29
 
 * **Tick-tight operator quotes**: The fleet maker takes `half_spread_ticks` as an alternative to `half_spread_bps`; with 1 it quotes a 1-2 tick spread. `mm-10` and `mm-13` quote 1 tick and `mm-04` 2 ticks from fair, requoting on a 0.5 bps move, so QCX-EUR's best spread falls from ~2 bps (~100 ticks) to 1-2 ticks.

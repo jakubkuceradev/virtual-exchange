@@ -35,6 +35,9 @@ data=$(digest redis-data-password)
 launcher=$(digest redis-launcher-password)
 
 umask 077
+# A restart finds the previous run's file, owned by redis, in sticky /tmp;
+# with fs.protected_regular=2 even root may not reopen it, only replace it.
+rm -f "$ACL_FILE"
 cat > "$ACL_FILE" <<EOF
 user default off
 user backend on #$backend resetchannels -@all +ping +client|setinfo +xadd +xread +xrange +xrevrange %W~bot-runner:*:commands %R~bot-runner:status
