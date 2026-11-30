@@ -87,10 +87,11 @@ default stack and the CI container check are unchanged:
   stores once, then `up`) are at the top of `compose.dev.yaml`.
 - The dev exchange lists `QC-EUR` and `QCX-EUR` (configuration version 2).
   `alice` and `bob` start with EUR, QC and QCX; the operator account `mm-1`
-  and the fleet accounts `mm-01`..`mm-15`, `tk-01`..`tk-15` have unlimited
+  and the fleet accounts `mm-01`..`mm-15`, `tk-01`..`tk-15`, `qm-01`..`qm-05`,
+  `cp-01`..`cp-05` have unlimited
   funding. The dev stack also runs the `bot-runner-operators` engine
   (`ENGINE_ID=operators`) against that exchange, whose bots follow
-  Hyperliquid and send their orders 20-150 ms late (`ACTION_LATENCY`), and `bot-launcher`, a one-shot `bot-runner launch` of
+  Hyperliquid and send their orders 100-1500 ms late (`ACTION_LATENCY`), and `bot-launcher`, a one-shot `bot-runner launch` of
   `bot-runner/fleet/operators.toml` (mounted read-only, fleet on `QCX-EUR`) on
   every `up`. Until operator bots are managed in the website registry,
   `dev/operator-bot.sh start mm-1 bot-runner/examples/follow_maker.py` starts

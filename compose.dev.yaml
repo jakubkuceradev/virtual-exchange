@@ -12,8 +12,10 @@
 #   dc up
 #
 # `dc up` also starts the operator fleet in bot-runner/fleet/operators.toml
-# (15 market makers, 15 takers); `sh dev/operator-bot.sh start mm-1
-# bot-runner/examples/follow_maker.py` starts one more bot by hand.
+# (15 market makers and 15 takers following Hyperliquid, 5 makers priced off
+# QCX-EUR's own book, 5 copiers of Hyperliquid's trades);
+# `sh dev/operator-bot.sh start mm-1 bot-runner/examples/follow_maker.py`
+# starts one more bot by hand.
 #
 # Then open http://127.0.0.1:8080 and connect with .secrets/exchange/alice.token.
 # `dc down -v` removes the stores; run both init-store commands again after it.
@@ -59,8 +61,10 @@ services:
       BOT_TOKENS_DIR: /run/bot-tokens
       MARKET_BOOK_STREAM: hyperliquid_ob_snapshot_fast
       MARKET_TRADES_STREAM: hyperliquid_trades
-      # Each operator bot waits 20-150 ms at random before its orders go out.
-      ACTION_LATENCY: "20-150"
+      # Each operator bot waits 100-1500 ms at random before its orders go
+      # out, so the fleet's reactions to a book update spread into a steady
+      # flow instead of a burst every ~0.5 s.
+      ACTION_LATENCY: "100-1500"
     volumes:
       - ./.secrets/bot-tokens:/run/bot-tokens:ro
     secrets: [redis-operators-password]

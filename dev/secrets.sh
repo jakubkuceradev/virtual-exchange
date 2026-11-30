@@ -35,6 +35,7 @@ keep .secrets/redis-launcher-password
 # operator account mm-1 for bots started by hand (dev/operator-bot.sh) and the
 # operator fleet (bot-runner/fleet/operators.toml), one account per bot.
 fleet=$(for i in 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15; do printf 'mm-%s tk-%s ' "$i" "$i"; done)
+fleet="$fleet $(for i in 01 02 03 04 05; do printf 'qm-%s cp-%s ' "$i" "$i"; done)"
 operators="mm-1 $fleet"
 for name in alice bob observer $operators; do
     keep ".secrets/exchange/$name.token"

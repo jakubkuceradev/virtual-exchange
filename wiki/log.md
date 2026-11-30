@@ -2,7 +2,7 @@
 
 ## 2026-11-30
 
-* **Paced trades, QCX makers and copiers**: The data service writes a batch's trades 0.2 s apart (backlog capped at 50, oldest dropped); measured before it, the book updated every ~0.54 s and trades came 1.7-10/s in bursts. `Context.exchange_book` shows this exchange's own book beside a followed one. The fleet adds 5 makers priced off QCX-EUR's own book (`reference = "exchange"`) and 5 copiers repeating random Hyperliquid trades, each copy capped to a share of QCX-EUR's volume within its limit.
+* **Paced trades, QCX makers and copiers**: The data service writes a batch's trades 0.2 s apart (backlog capped at 50, oldest dropped); measured before it, the book updated every ~0.54 s and trades came 1.7-10/s in bursts. `Context.exchange_book` shows this exchange's own book beside a followed one. The fleet adds 5 makers priced off QCX-EUR's own book (`reference = "exchange"`) and 5 copiers repeating random Hyperliquid trades, each copy capped to a share of QCX-EUR's volume within its limit. The dev stack's operators engine now waits 100-1500 ms (was 20-150 ms) so the fleet trades steadily rather than in a burst after each book update; `dev/secrets.sh` creates the 10 new accounts.
 
 * **Slower, shallower operator bots**: Sessions take an optional action latency (`SessionConfig.action_latency`, engine `ACTION_LATENCY` in ms as `MIN-MAX`): before sending an event's orders and cancels they wait a uniformly random time in that range. Fleet makers quoting in bps now show one level and the tick-tight makers two, about 18 book levels a side instead of 34. The dev stack's operators engine uses 20-150 ms.
 
