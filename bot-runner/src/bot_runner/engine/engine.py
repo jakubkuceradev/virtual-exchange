@@ -130,7 +130,10 @@ class Engine:
             await asyncio.wait({executor, stopped}, return_when="FIRST_COMPLETED")
             for task in (executor, stopped):
                 task.cancel()
-            await asyncio.gather(executor, stopped, return_exceptions=True)
+            results = await asyncio.gather(executor, stopped, return_exceptions=True)
+            if isinstance(results[0], Exception):
+                self.logger.error("engine executor failed", exc_info=results[0])
+                raise results[0]
         finally:
             await self._stop_all()
             # Best effort: deliver the final "stopped" reports.

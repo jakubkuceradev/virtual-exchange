@@ -75,6 +75,11 @@ class OrderBookDeltaStream(BaseStream):
         self.pending: dict[int, Book] = {}
         self.checks_passed = self.resyncs = 0
 
+    def reset(self) -> None:
+        self.book = None
+        self.history.clear()
+        self.pending.clear()
+
     def process(self, data: dict) -> list[dict]:
         if "s" in data:
             # first message of every subscription: start over

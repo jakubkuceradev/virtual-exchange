@@ -81,7 +81,12 @@ class BotRegistry:
         name = _checked_name(name)
         _check_source(source)
         script_path, sha256 = self._save_script(source)
-        return self._store.add(account_id, name, script_path, sha256, now)
+        try:
+            return self._store.add(account_id, name, script_path, sha256, now)
+        except Exception:
+            if not self._store.uses_script(sha256):
+                (self._state_dir / script_path).unlink(missing_ok=True)
+            raise
 
     def _save_script(self, source: str) -> tuple[str, str]:
         """Write the source once under its hash; return (relative path, hash)."""
@@ -104,9 +109,10 @@ class BotRegistry:
         tell the runner. The caller checks that the exchange lists it."""
         self._owned(account_id, bot_id)
         bot = self._store.request_start(bot_id, instrument_id, now)
+        assert bot.run_id is not None
         source = (self._state_dir / bot.script_path).read_text(encoding="utf-8")
         await self._runner.start(
-            bot_run_id=str(bot.bot_id),
+            bot_run_id=bot.run_id,
             account_id=bot.account_id,
             strategy_id=bot.script_sha256,
             name=bot.name,
@@ -119,7 +125,8 @@ class BotRegistry:
         """Record that the user wants the bot stopped, then tell the runner."""
         self._owned(account_id, bot_id)
         bot = self._store.request_stop(bot_id, now)
-        await self._runner.stop(bot_run_id=str(bot.bot_id))
+        if bot.run_id is not None:
+            await self._runner.stop(bot_run_id=bot.run_id)
         return bot
 
     def delete(self, account_id: str, bot_id: int) -> None:
@@ -141,7 +148,6 @@ class BotRegistry:
     def apply(self, report: Report) -> bool:
         """Record one runner report; return whether it changed a bot."""
         try:
-            bot_id = int(report.bot_run_id)
             status = BotStatus(report.state)
         except ValueError:
             _log.warning("ignoring a report for %r: %r", report.bot_run_id, report)
@@ -149,7 +155,9 @@ class BotRegistry:
         if status not in _REPORTED:
             _log.warning("ignoring an unexpected bot state: %r", report)
             return False
-        return self._store.record_status(bot_id, status, report.reason, report.at)
+        return self._store.record_status(
+            report.bot_run_id, status, report.reason, report.at
+        )
 
     async def follow_reports(self) -> None:
         """Apply the runner's reports forever, retrying while Redis is down."""
@@ -173,6 +181,8 @@ def _checked_name(name: str) -> str:
 
 
 def _check_source(source: str) -> None:
+    if not source.strip():
+        raise InvalidBot("invalid_strategy", "The strategy file is empty")
     if len(source.encode()) > MAX_SOURCE_BYTES:
         raise InvalidBot(
             "strategy_too_large",

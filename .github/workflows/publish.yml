@@ -44,7 +44,7 @@ jobs:
             *) echo "::error::Publish from a branch, not $REF"; exit 1 ;;
           esac
           images=$(
-            for image in exchange:exchange website-backend:website/backend website:website/frontend; do
+            for image in exchange:exchange website-backend:website/backend website:website/frontend bot-runner:bot-runner data:data; do
               context=${image#*:}
               if [ -f "$context/Dockerfile" ]; then
                 jq -nc --arg name "${image%%:*}" --arg context "$context" '$ARGS.named'

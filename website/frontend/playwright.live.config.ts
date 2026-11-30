@@ -51,17 +51,19 @@ if (!process.env.LIVE_DIR) {
     ),
   });
   write('trading.json', {
-    version: 1,
-    instrument: {
-      instrument_id: 'QC-EUR',
-      base_asset: 'QC',
-      quote_asset: 'EUR',
-      price_increment: '0.01',
-      quantity_increment: '0.1',
-    },
+    version: 2,
+    instruments: [
+      {
+        instrument_id: 'QC-EUR',
+        base_asset: 'QC',
+        quote_asset: 'EUR',
+        price_increment: '0.01',
+        quantity_increment: '0.1',
+      },
+    ],
     accounts: {
-      alice: { cash: '1000', asset: '0' },
-      bob: { cash: '0', asset: '10' },
+      alice: { balances: { EUR: '1000', QC: '0' } },
+      bob: { balances: { EUR: '0', QC: '10' } },
     },
   });
   write('tokens.json', tokens);

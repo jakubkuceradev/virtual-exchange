@@ -200,7 +200,7 @@ export function Trade({ active }: { active: boolean }) {
           <div className={cx('panel-heading')}>
             <h2>{'Place limit order'}</h2>
           </div>
-          <OrderTicket />
+          <OrderTicket key={instrument?.id ?? 'none'} />
         </article>
       </div>
       <div className={cx('orders-grid')}>

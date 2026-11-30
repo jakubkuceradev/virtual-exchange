@@ -22,6 +22,7 @@ worker as failed.
 
 import json
 import logging
+import math
 import os
 import sys
 from pathlib import Path
@@ -79,12 +80,28 @@ def serve(requests: TextIO, replies: TextIO) -> None:
                 )
                 continue
             host = InProcessHost(strategy)
+            interval = host.timer_interval
+            if interval is not None and (
+                isinstance(interval, bool)
+                or not isinstance(interval, int | float)
+                or not math.isfinite(interval)
+                or interval <= 0
+            ):
+                _reply(
+                    replies,
+                    {
+                        "ok": False,
+                        "error": "timer_interval must be a positive finite number or None",
+                    },
+                )
+                host = None
+                continue
             _reply(
                 replies,
                 {
                     "ok": True,
                     "class": cls.__name__,
-                    "timer_interval": host.timer_interval,
+                    "timer_interval": float(interval) if interval is not None else None,
                 },
             )
         elif op == "call" and host is not None:

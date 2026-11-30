@@ -200,8 +200,46 @@ async def test_a_restart_restores_both_books_and_an_instrument_can_be_added(tmp_
     assert [t.trade_id for t in trades["data"]] == ["2"]  # continues the shared IDs
     ex.close()
 
+    # Reopening preserves negative settled balances of unlimited accounts.
+    reopened = exchange(Store.open(tmp_path))
+    assert (await balances(reopened, "mm")) == {
+        "EUR": (D("500.0000"), D("0.0000")),
+        "QC": (D("0.0"), D("0.0")),
+        "QCX": (D("-1.000"), D("0.000")),
+    }
+    reopened.close()
+
     with pytest.raises(StoreConflict, match="QCX-EUR was removed"):
         exchange(Store.open(tmp_path), instruments=(QC,), allocations=qc_only)
+
+
+def test_corrupted_negative_funded_balance_is_refused_on_restart(tmp_path):
+    import sqlite3
+
+    from virtual_exchange.exchange.store import StoreError
+
+    Store.create(tmp_path)
+    ex = exchange(Store.open(tmp_path))
+    ex.close()
+
+    with sqlite3.connect(Store.path(tmp_path)) as db:
+        db.execute(
+            "UPDATE balances SET amount = '-1.00' WHERE account_id = 'alice' AND asset = 'EUR'"
+        )
+    with pytest.raises(StoreError):
+        exchange(Store.open(tmp_path))
+
+
+def test_schema_version_two_store_is_refused(tmp_path):
+    import sqlite3
+
+    from virtual_exchange.exchange.store import StoreError
+
+    Store.create(tmp_path)
+    with sqlite3.connect(Store.path(tmp_path)) as db:
+        db.execute("PRAGMA user_version = 2")
+    with pytest.raises(StoreError, match="schema version 2"):
+        Store.open(tmp_path)
 
 
 def test_the_configuration_lists_instruments_and_balances_by_asset(tmp_path):

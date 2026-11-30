@@ -7,6 +7,7 @@ import time
 
 import fakeredis
 import msgspec
+import pytest
 
 from data.streams import OrderBookDeltaStream, TradesStream, base
 from data.streams import trades as trades_module
@@ -149,3 +150,92 @@ def test_a_full_trade_backlog_drops_the_oldest(monkeypatch):
     asyncio.run(stream.sink([{"tid": n} for n in range(5)]))
     assert [t["tid"] for t in stream.backlog] == [2, 3, 4]
     assert stream.dropped == 2
+
+
+def test_orderbook_reset_clears_state_and_handles_compressed_diffs_and_resync():
+    import base64
+    import zlib
+
+    stream = OrderBookDeltaStream()
+    snapshot = json.loads(l2_snapshot())["data"]
+    stream.process(snapshot)
+    assert stream.book is not None
+
+    # Reconnect reset clears per-connection state; a diff before snapshot fails.
+    stream.reset()
+    assert stream.book is None
+    assert not stream.history
+    with pytest.raises(RuntimeError, match="before the l2 snapshot"):
+        stream.process(json.loads(l2_diff())["data"])
+
+    # Compressed raw-DEFLATE diff with removal ("r") and update ("l").
+    stream.process(snapshot)
+    raw_diff = json.dumps(
+        {
+            "t": TIME + 100,
+            "l": [[{"p": "100", "s": "2"}], [{"p": "102", "s": "5"}]],
+            "r": [[], [0]],
+        }
+    ).encode()
+    compressor = zlib.compressobj(wbits=-15)
+    compressed = compressor.compress(raw_diff) + compressor.flush()
+    records = stream.process({"c": base64.b64encode(compressed).decode()})
+    assert records[0]["bids"] == {"100": "2"}
+    assert records[0]["asks"] == {"102": "5"}
+
+    # Mismatched l2Book at TIME triggers resync and replays the diff at TIME + 100.
+    resync = stream.process_extra(
+        "l2Book",
+        {
+            "time": TIME,
+            "levels": [
+                [{"px": "100", "sz": "9"}],
+                [{"px": "101", "sz": "3"}],
+            ],
+        },
+    )
+    assert stream.resyncs == 1
+    assert len(resync) == 1
+    assert resync[0]["bids"] == {"100": "2"}
+    assert resync[0]["asks"] == {"102": "5"}
+
+
+def test_backoff_doubles_when_sink_fails_immediately(monkeypatch):
+    sleeps: list[float] = []
+
+    class StopLoop(BaseException):
+        pass
+
+    async def fake_sleep(delay):
+        sleeps.append(delay)
+        if len(sleeps) >= 3:
+            raise StopLoop
+
+    async def failing_sink(self, records):
+        raise RuntimeError("redis down")
+
+    class OneMsgClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            return l2_snapshot()
+
+    monkeypatch.setattr(base, "HyperliquidClient", OneMsgClient)
+    monkeypatch.setattr(base.asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(base.BaseStream, "sink", failing_sink)
+    monkeypatch.setattr(base, "RECONNECT_DELAY", 2)
+    monkeypatch.setattr(base, "MAX_RECONNECT_DELAY", 30)
+
+    with pytest.raises(StopLoop):
+        asyncio.run(OrderBookDeltaStream().run())
+    assert sleeps == [2, 4, 8]

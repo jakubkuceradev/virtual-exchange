@@ -33,7 +33,7 @@ so cancels and fills cannot be told apart, and queue position is unknown.
 
 # Decision
 
-`OrderBookDeltaStream` writes to `hyperliquid_ob_deltas`. It subscribes to
+`OrderBookDeltaStream` writes to `hyperliquid_ob_snapshot_fast`. It subscribes to
 `l2` and, without `fast`, to `l2Book`. It applies each diff and writes the
 full rebuilt book for every update, about every 0.5 s:
 `{coin, time, bids: {px: sz}, asks: {px: sz}}`, 20 levels per side, best

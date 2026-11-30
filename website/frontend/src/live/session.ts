@@ -527,6 +527,13 @@ export class LiveSession {
     this.historySynced = false;
     this.historyPhase = 'loading';
     this.marketPhase = 'connecting';
+    if (
+      !this.commands.busy &&
+      !this.commands.unresolved &&
+      this.commands.feedback
+    ) {
+      this.commands = { ...this.commands, feedback: null };
+    }
     this.emit();
     if (!this.running) return;
     this.env.clearTimeout(this.publicRetry);

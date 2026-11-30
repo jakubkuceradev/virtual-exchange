@@ -14,7 +14,7 @@ Project scope, development priorities, and requirements maintained here; the REA
 - [Authentication](/authentication.md) — Configured bearer tokens, identity endpoint, grants, bot session grants, restart lifecycle, and possible later email delivery.
 - [Public interfaces](public-interfaces.md) — Experimental contracts, public types, current status, live/mock frontend modes, exchange proxy routing, and frontend stack.
 - [Development setup](development.md) — Exchange/backend startup, live/mock frontend, cross-machine LAN use, checks, and containers.
-- [Deployment images](/deployment.md) — Runtime contract of the four images, `/exchange` forwarding, Redis for bots, and GHCR publishing.
+- [Deployment images](/deployment.md) — Runtime contract of the five images, `/exchange` forwarding, Redis for bots, and GHCR publishing.
 - [Visual overview](overview.html) — Dark visual document with module interactions and the first vertical slice.
 - [Development dependencies](dependencies.html) — Proposed parallel work areas, dependency strengths, and contract gates.
 - [Project scope](project-scope.md) — Purpose, public/private boundaries, conceptual responsibilities, and current status.

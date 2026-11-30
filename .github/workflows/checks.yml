@@ -16,6 +16,10 @@ jobs:
             project: exchange
           - name: website-backend
             project: website/backend
+          - name: bot-runner
+            project: bot-runner
+          - name: data
+            project: data
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -103,6 +107,22 @@ jobs:
             test "$(docker image inspect --format '{{ if .Config.Healthcheck }}yes{{ end }}' "$image")" = yes
             test "$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.source" }}' "$image")" = https://github.com/jakubkuceradev/virtual-exchange
           done
+      - name: Check bot-runner, data images and Redis ACL script
+        run: |
+          for image in bot-runner data; do
+            docker build --tag "check-$image" "./$image"
+            test "$(docker image inspect --format '{{ .Config.User }}' "check-$image")" != ""
+            test "$(docker image inspect --format '{{ .Config.User }}' "check-$image")" != "0"
+            test "$(docker image inspect --format '{{ if .Config.Healthcheck }}yes{{ end }}' "check-$image")" = yes
+            test "$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.source" }}' "check-$image")" = https://github.com/jakubkuceradev/virtual-exchange
+          done
+          tmp="$(mktemp -d)"
+          for secret in redis-backend-password redis-engine-password redis-operators-password redis-data-password redis-launcher-password; do
+            printf 'test-secret' > "$tmp/$secret"
+          done
+          SECRETS_DIR="$tmp" ACL_FILE="$tmp/users.acl" ACL_ONLY=1 sh redis/start.sh
+          grep -q '^user default off$' "$tmp/users.acl"
+          rm -rf "$tmp"
       - if: always()
         run: docker compose logs
       - if: always()

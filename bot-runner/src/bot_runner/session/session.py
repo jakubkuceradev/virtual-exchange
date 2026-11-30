@@ -22,6 +22,7 @@ With ``SessionConfig.action_latency`` the actions wait a random time first.
 
 import asyncio
 import logging
+import math
 import random
 import signal
 from collections.abc import Callable
@@ -323,6 +324,13 @@ class Session:
     async def _loop(self, stream: Stream) -> None:
         loop = asyncio.get_running_loop()
         interval = self.host.timer_interval
+        if interval is not None and (
+            isinstance(interval, bool)
+            or not isinstance(interval, int | float)
+            or not math.isfinite(interval)
+            or interval <= 0
+        ):
+            raise FatalError("timer_interval must be a positive finite number or None")
         last_message = loop.time()
         next_timer = loop.time() + interval if interval else None
         while True:
@@ -337,6 +345,7 @@ class Session:
                 except TimeoutError:
                     batch = []
             else:
+                await asyncio.sleep(0)
                 batch = stream.drain()
             if batch:
                 last_message = loop.time()
@@ -474,16 +483,20 @@ class Session:
         if not self.instrument.is_aligned(order.price, order.quantity):
             await self._reject(order, "not_aligned_to_increments")
             return
-        for _ in range(SUBMIT_ATTEMPTS):
+        for attempt in range(SUBMIT_ATTEMPTS):
             try:
                 order_id = await self._rest.place(self.instrument.instrument_id, order)
             except ExchangeRejected as error:
-                if error.code != "duplicate_client_id":
+                if error.code != "duplicate_client_id" or attempt == 0:
                     await self._reject(order, error.code)
                     return
                 # An earlier attempt with this client ID was accepted.
                 found = await self._rest.order_by_client(order.client_order_id)
-                if found is not None:
+                if (
+                    found is not None
+                    and found.is_open
+                    and found.order_id not in self.open_orders
+                ):
                     self.unconfirmed[found.order_id] = order
                 return
             except ExchangeUnavailable as error:
@@ -495,7 +508,8 @@ class Session:
                 except ExchangeUnavailable:
                     continue
                 if found is not None:
-                    self.unconfirmed[found.order_id] = order
+                    if found.is_open and found.order_id not in self.open_orders:
+                        self.unconfirmed[found.order_id] = order
                     return
                 continue
             self.unconfirmed[order_id] = order
@@ -521,6 +535,8 @@ class Session:
 
     async def _cancel_on_exit(self) -> None:
         """Best effort: cancel what the exchange says is open."""
+        if self.instrument is None:
+            return
         try:
             async with asyncio.timeout(EXIT_TIMEOUT):
                 account = await self._rest.account_snapshot(

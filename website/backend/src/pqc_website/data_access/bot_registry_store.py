@@ -10,6 +10,7 @@ on its account as its own.
 """
 
 import sqlite3
+import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -56,7 +57,7 @@ class BotRunning(ValueError):
 
 _SELECT_BOT = (
     "SELECT id, account_id, name, script_path, script_sha256, created_at, "
-    "desired, status, status_reason, status_at, instrument_id FROM bots"
+    "desired, status, status_reason, status_at, instrument_id, run_id FROM bots"
 )
 
 
@@ -74,6 +75,8 @@ class Bot:
     status_at: datetime | None
     #: The instrument it runs, or last ran, on; None until first started.
     instrument_id: str | None
+    #: Unique identifier of the active or most recent run; None until first started.
+    run_id: str | None = None
 
     @classmethod
     def load(cls, statements: Statements, bot_id: int) -> Bot:
@@ -98,6 +101,7 @@ class Bot:
             status_reason,
             status_at,
             instrument_id,
+            run_id,
         ) = row
         return cls(
             bot_id=bot_id,
@@ -111,6 +115,7 @@ class Bot:
             status_reason=status_reason,
             status_at=None if status_at is None else moment(status_at),
             instrument_id=instrument_id,
+            run_id=run_id,
         )
 
 
@@ -168,13 +173,6 @@ class BotRegistryStore:
         )
         return row is not None
 
-    def wanted_running(self) -> list[Bot]:
-        """Bots whose start command the backend resends after a restart."""
-        rows = self._db.fetch_all(
-            f"{_SELECT_BOT} WHERE desired = ? ORDER BY id", (Desired.RUNNING,)
-        )
-        return [Bot.from_row(row) for row in rows]
-
     # ---- What the user asks for ----
 
     def request_start(self, bot_id: int, instrument_id: str, now: datetime) -> Bot:
@@ -192,15 +190,17 @@ class BotRegistryStore:
                 and bot.instrument_id == instrument_id
             ):
                 return bot
+            run_id = f"{bot_id}:{uuid.uuid4().hex}"
             try:
                 tx.execute(
                     "UPDATE bots SET desired = ?, status = ?, status_reason = NULL, "
-                    "status_at = ?, instrument_id = ? WHERE id = ?",
+                    "status_at = ?, instrument_id = ?, run_id = ? WHERE id = ?",
                     (
                         Desired.RUNNING,
                         BotStatus.STARTING,
                         micros(now),
                         instrument_id,
+                        run_id,
                         bot_id,
                     ),
                 )
@@ -230,10 +230,10 @@ class BotRegistryStore:
         return self.get(bot_id)
 
     def delete(self, bot_id: int) -> Bot:
-        """Remove a bot the user wants stopped; return what was removed."""
+        """Remove a stopped bot; return what was removed."""
         with self._db.transaction() as tx:
             bot = Bot.load(tx, bot_id)
-            if bot.desired is Desired.RUNNING:
+            if bot.desired is Desired.RUNNING or bot.status is BotStatus.STOPPING:
                 raise BotRunning(f"Bot {bot_id} is running; stop it first")
             tx.execute("DELETE FROM bots WHERE id = ?", (bot_id,))
         return bot
@@ -241,17 +241,22 @@ class BotRegistryStore:
     # ---- What the runner reports ----
 
     def record_status(
-        self, bot_id: int, status: BotStatus, reason: str | None, at: datetime
+        self, run_id: str, status: BotStatus, reason: str | None, at: datetime
     ) -> bool:
         """Store a report from the bot runner; return whether it was applied.
 
-        A report older than the bot's current status is ignored: it belongs
-        to an earlier run, for example the `stopped` of a run the user has
-        already replaced by a new start.
+        Reports are matched by ``run_id``, so reports from earlier runs or
+        deleted bots are ignored without comparing clocks across services.
         """
+        allowed = (
+            (BotStatus.STARTING,)
+            if status is BotStatus.RUNNING
+            else (BotStatus.STARTING, BotStatus.RUNNING, BotStatus.STOPPING)
+        )
+        placeholders = ", ".join("?" for _ in allowed)
         changed = self._db.execute(
             "UPDATE bots SET status = ?, status_reason = ?, status_at = ? "
-            "WHERE id = ? AND (status_at IS NULL OR status_at <= ?)",
-            (status, reason, micros(at), bot_id, micros(at)),
+            f"WHERE run_id = ? AND status IN ({placeholders})",
+            (status, reason, micros(at), run_id, *allowed),
         )
         return changed > 0

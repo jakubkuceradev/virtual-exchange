@@ -415,3 +415,43 @@ def test_the_engine_touches_its_heartbeat_file_while_running(tmp_path):
         await until(alive.exists)
 
     asyncio.run(with_engine(engine, scenario))
+
+
+def test_redis_commands_backlog_is_retry_safe_and_skips_invalid_batches():
+    from bot_runner.engine.command_source import RedisCommands
+
+    valid = {
+        "command": json.dumps(
+            {
+                "type": "stop",
+                "bot_run_id": "r1",
+            }
+        )
+    }
+    invalid = {"command": "not-json"}
+
+    class FlakyRedis:
+        def __init__(self):
+            self.calls = 0
+
+        async def xread(self, streams, count=None, block=None):
+            cursor = next(iter(streams.values()))
+            self.calls += 1
+            if cursor == "0":
+                return [("k", [("1-0", invalid), ("2-0", invalid)])]
+            if cursor == "2-0":
+                if self.calls == 2:
+                    raise RuntimeError("transient redis error")
+                return [("k", [("3-0", valid)])]
+            return []
+
+    async def scenario():
+        source = RedisCommands(FlakyRedis(), "k")
+        with pytest.raises(RuntimeError, match="transient"):
+            await source.backlog()
+        # Retry starts over from "0", skips the all-invalid batch, and reads "3-0".
+        commands = await source.backlog()
+        assert [c.bot_run_id for c in commands] == ["r1"]
+        assert source._last_id == "3-0"
+
+    asyncio.run(scenario())

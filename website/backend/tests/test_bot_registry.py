@@ -85,6 +85,8 @@ async def test_register_saves_the_script_once_under_its_hash(registry, tmp_path)
         ("", SOURCE, "invalid_bot_name"),
         ("x" * 65, SOURCE, "invalid_bot_name"),
         ("tab\there", SOURCE, "invalid_bot_name"),
+        ("maker", "", "invalid_strategy"),
+        ("maker", "   \n\t ", "invalid_strategy"),
         ("maker", "def broken(:\n", "invalid_strategy"),
         ("maker", "x = 1\n" * 50_000, "strategy_too_large"),
     ],
@@ -109,18 +111,19 @@ async def test_start_and_stop_send_the_bot_runner_commands(registry, redis):
 
     started = await registry.start("alice", bot.bot_id, "QC-EUR", NOW)
     assert (started.desired, started.status) == (Desired.RUNNING, BotStatus.STARTING)
+    assert started.run_id is not None
     stopped = await registry.stop("alice", bot.bot_id, LATER)
     assert (stopped.desired, stopped.status) == (Desired.STOPPED, BotStatus.STOPPING)
 
     assert await sent_commands(redis) == [
         {
             "type": "start",
-            "bot_run_id": str(bot.bot_id),
+            "bot_run_id": started.run_id,
             "account_id": "alice",
             "instrument_id": "QC-EUR",
             "strategy": {"id": bot.script_sha256, "name": "maker", "source": SOURCE},
         },
-        {"type": "stop", "bot_run_id": str(bot.bot_id)},
+        {"type": "stop", "bot_run_id": started.run_id},
     ]
 
 
@@ -151,9 +154,9 @@ async def test_a_command_redis_refused_is_sent_again_on_retry(registry, server, 
 
 async def test_reports_update_the_status_in_stream_order(registry, runner, redis):
     bot = registry.register("alice", "maker", SOURCE, NOW)
-    await registry.start("alice", bot.bot_id, "QC-EUR", NOW)
-    await report(redis, bot.bot_id, "running", LATER)
-    await report(redis, bot.bot_id, "failed", LATER, "callback timed out")
+    started = await registry.start("alice", bot.bot_id, "QC-EUR", NOW)
+    await report(redis, started.run_id, "running", LATER)
+    await report(redis, started.run_id, "failed", LATER, "callback timed out")
 
     reports = runner.reports()
     assert registry.apply(await anext(reports))
@@ -166,22 +169,33 @@ async def test_reports_update_the_status_in_stream_order(registry, runner, redis
     )
 
 
-async def test_a_report_older_than_the_last_request_is_ignored(registry, runner, redis):
+async def test_a_report_from_an_earlier_run_is_ignored_and_clock_skew_is_accepted(
+    registry, runner, redis
+):
     bot = registry.register("alice", "maker", SOURCE, NOW)
-    await registry.start("alice", bot.bot_id, "QC-EUR", LATER)
-    # The `stopped` of an earlier run arrives after the new start.
-    await report(redis, bot.bot_id, "stopped", NOW)
+    first = await registry.start("alice", bot.bot_id, "QC-EUR", NOW)
+    await registry.stop("alice", bot.bot_id, LATER)
+    await report(redis, first.run_id, "stopped", LATER)
+    assert registry.apply(await anext(runner.reports()))
+
+    second = await registry.start("alice", bot.bot_id, "QC-EUR", LATER)
+    # The `stopped` of an earlier run is ignored even if it arrives later.
+    await report(redis, first.run_id, "stopped", LATER + timedelta(seconds=10))
     assert not registry.apply(await anext(runner.reports()))
     assert registry.bots("alice")[0].status is BotStatus.STARTING
+    # A report for the current run with an earlier wall-clock timestamp still applies.
+    await report(redis, second.run_id, "running", NOW)
+    assert registry.apply(await anext(runner.reports()))
+    assert registry.bots("alice")[0].status is BotStatus.RUNNING
 
 
 async def test_malformed_and_foreign_reports_are_skipped(registry, runner, redis):
     bot = registry.register("alice", "maker", SOURCE, NOW)
-    await registry.start("alice", bot.bot_id, "QC-EUR", NOW)
+    started = await registry.start("alice", bot.bot_id, "QC-EUR", NOW)
     await redis.xadd(STATUS, {"status": "not json"})
-    await report(redis, "not-a-number", "running", LATER)
-    await report(redis, bot.bot_id, "starting", LATER)  # not the runner's state
-    await report(redis, bot.bot_id, "running", LATER)
+    await report(redis, "fleet:mm-01", "running", LATER)
+    await report(redis, started.run_id, "starting", LATER)  # not the runner's state
+    await report(redis, started.run_id, "running", LATER)
 
     reports = runner.reports()
     assert not registry.apply(await anext(reports))  # the malformed one is skipped
@@ -204,14 +218,31 @@ async def test_an_account_keeps_at_most_ten_bots(registry):
     registry.register("alice", "one more", SOURCE, NOW)
 
 
-async def test_a_running_bot_must_be_stopped_before_deleting(registry):
+async def test_a_running_or_stopping_bot_must_be_stopped_before_deleting(
+    registry, runner, redis
+):
     bot = registry.register("alice", "maker", SOURCE, NOW)
-    await registry.start("alice", bot.bot_id, "QC-EUR", NOW)
+    started = await registry.start("alice", bot.bot_id, "QC-EUR", NOW)
     with pytest.raises(BotRunning):
         registry.delete("alice", bot.bot_id)
     await registry.stop("alice", bot.bot_id, LATER)
+    # Still stopping until the runner reports stopped.
+    with pytest.raises(BotRunning):
+        registry.delete("alice", bot.bot_id)
+    await report(redis, started.run_id, "stopped", LATER)
+    assert registry.apply(await anext(runner.reports()))
     registry.delete("alice", bot.bot_id)
     assert registry.bots("alice") == []
+
+
+async def test_duplicate_name_does_not_leave_an_orphan_script(registry, tmp_path):
+    from pqc_website.data_access.bot_registry_store import BotNameTaken
+
+    registry.register("alice", "maker", SOURCE, NOW)
+    unique_source = "class Other(BaseStrategy):\n    pass\n"
+    with pytest.raises(BotNameTaken):
+        registry.register("alice", "maker", unique_source, NOW)
+    assert len(list((tmp_path / "strategies").glob("*.py"))) == 1
 
 
 async def test_deleting_keeps_a_strategy_file_another_bot_uses(registry, tmp_path):

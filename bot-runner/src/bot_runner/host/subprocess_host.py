@@ -15,6 +15,7 @@ command later without changing this class.
 import asyncio
 import json
 import logging
+import math
 import shutil
 import sys
 import tempfile
@@ -89,6 +90,15 @@ class SubprocessHost:
                 raise StrategyError(str(reply.get("error", "the worker refused")))
             self.strategy_class = str(reply.get("class"))
             interval = reply.get("timer_interval")
+            if interval is not None and (
+                isinstance(interval, bool)
+                or not isinstance(interval, int | float)
+                or not math.isfinite(interval)
+                or interval <= 0
+            ):
+                raise StrategyError(
+                    "timer_interval must be a positive finite number or None"
+                )
             self._timer_interval = None if interval is None else float(interval)
         except BaseException:
             await asyncio.shield(self.close())

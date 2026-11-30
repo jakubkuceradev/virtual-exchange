@@ -81,7 +81,7 @@ export function Overview({ active }: { active: boolean }) {
             {total != null
               ? kind === 'mock'
                 ? `Cash + ${base} at the sample valuation`
-                : `Cash + ${base} at the 5-minute average price`
+                : 'Cash + holdings at the 5-minute average prices'
               : 'Account valuation is not available yet'}
           </span>
         </article>

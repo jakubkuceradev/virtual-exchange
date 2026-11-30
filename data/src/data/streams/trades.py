@@ -25,6 +25,7 @@ class TradesStream(BaseStream):
 
     SUBSCRIBE_TYPE = SubscribeType.TRADES
     STREAM_KEY = "hyperliquid_trades"
+    TOUCHES_HEARTBEAT = False
 
     def __init__(self, coin: str = COIN):
         super().__init__(coin)

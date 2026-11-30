@@ -267,3 +267,27 @@ def test_unusable_strategy_code_is_refused_at_start():
         assert host._process.returncode is not None
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    "bad_interval",
+    ['"5"', "-1.0", "0", 'float("nan")', 'float("inf")', "True"],
+)
+def test_invalid_timer_interval_is_refused_at_start(bad_interval):
+    source = f"""
+from bot_runner.strategy import BaseStrategy
+
+class BadTimer(BaseStrategy):
+    timer_interval = {bad_interval}
+    def on_ob_change(self, book, ctx): return None
+    def on_trade(self, trade, ctx): return None
+    def on_order(self, order, ctx): return None
+"""
+
+    async def scenario():
+        host = SubprocessHost("t")
+        with pytest.raises(StrategyError, match="timer_interval"):
+            await host.start(source)
+        assert host._process.returncode is not None
+
+    asyncio.run(scenario())

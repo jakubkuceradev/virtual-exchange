@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: Deployment Images
-description: What the exchange, website-backend, website and bot-runner images expect at runtime, the /exchange forwarding rule, Redis for bots, and how images are published.
+description: What the exchange, website-backend, website, bot-runner and data images expect at runtime, the /exchange forwarding rule, Redis for bots, and how images are published.
 tags: [deployment, containers]
 ---
 

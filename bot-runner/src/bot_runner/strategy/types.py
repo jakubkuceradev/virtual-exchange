@@ -64,7 +64,9 @@ class Instrument:
 
     def is_aligned(self, price: Decimal, quantity: Decimal) -> bool:
         return (
-            price > 0
+            price.is_finite()
+            and quantity.is_finite()
+            and price > 0
             and quantity > 0
             and price % self.price_increment == 0
             and quantity % self.quantity_increment == 0

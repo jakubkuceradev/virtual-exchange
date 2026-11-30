@@ -386,8 +386,9 @@ def test_the_app_applies_bot_runner_reports_in_the_background(tmp_path):
             "/bots", headers=ALICE, json={"name": "maker", "source": STRATEGY}
         ).json()
         client.post(f"/bots/{bot['bot_id']}/start", headers=ALICE, json=START)
+        run_id = bots.bots("alice")[0].run_id
         status = {
-            "bot_run_id": str(bot["bot_id"]),
+            "bot_run_id": run_id,
             "state": "running",
             "reason": None,
             "engine_id": "default",
@@ -404,8 +405,20 @@ def test_the_app_applies_bot_runner_reports_in_the_background(tmp_path):
         assert current["status"] == "running"
 
 
-def test_a_stopped_bot_is_deleted_and_a_running_one_refused(bots_app):
-    app, _ = bots_app
+def test_a_stopped_bot_is_deleted_and_a_running_one_refused(tmp_path):
+    fake = FakeExchange()
+    http = httpx2.AsyncClient(
+        transport=httpx2.MockTransport(fake), base_url="http://exchange"
+    )
+    redis = fakeredis.FakeAsyncRedis(decode_responses=True)
+    bots = BotRegistry(
+        BotRegistryStore(Database.memory()),
+        tmp_path,
+        BotRunnerClient(redis, block_ms=10),
+    )
+    app = create_app(
+        exchange=ExchangeClient(http, "observer"), bots=bots, sample_interval=None
+    )
     with TestClient(app) as client:
         bot = client.post(
             "/bots", headers=ALICE, json={"name": "maker", "source": STRATEGY}
@@ -419,6 +432,25 @@ def test_a_stopped_bot_is_deleted_and_a_running_one_refused(bots_app):
         )
         assert client.delete(path, headers=CAROL).status_code == 404
         client.post(f"{path}/stop", headers=ALICE)
+        # Still stopping until the runner reports stopped.
+        assert client.delete(path, headers=ALICE).status_code == 409
+        commands = client.portal.call(redis.xrange, "bot-runner:default:commands")
+        run_id = json.loads(commands[0][1]["command"])["bot_run_id"]
+        status = {
+            "bot_run_id": run_id,
+            "state": "stopped",
+            "reason": None,
+            "engine_id": "default",
+            "at": datetime.now(UTC).isoformat(),
+        }
+        client.portal.call(
+            redis.xadd, "bot-runner:status", {"status": json.dumps(status)}
+        )
+        for _ in range(100):
+            current = client.get("/bots", headers=ALICE).json()["data"][0]
+            if current["status"] == "stopped":
+                break
+            client.portal.call(anyio.sleep, 0.01)
         assert client.delete(path, headers=ALICE).status_code == 204
         assert client.get("/bots", headers=ALICE).json()["data"] == []
         assert client.delete(path, headers=ALICE).status_code == 404

@@ -323,3 +323,45 @@ def test_a_stuck_worker_stops_the_session_and_its_orders_are_cancelled():
     assert len(fake.posts) == 1  # on_start's order went out before the stall
     assert fake.connections == 1  # stopped, not reconnected
     assert fake.deletes == ["o1"]  # cancel-on-exit still ran
+
+
+def test_bootstrap_failure_does_not_crash_cancel_on_exit():
+    from bot_runner.session import FatalError
+
+    fake = FakeExchange()
+
+    class Noop(BaseStrategy):
+        def on_ob_change(self, book, ctx):
+            return None
+
+        def on_trade(self, trade, ctx):
+            return None
+
+        def on_order(self, order, ctx):
+            return None
+
+    async def run():
+        config = SessionConfig(
+            "http://exchange.test",
+            instrument_id="NO-SUCH-INSTRUMENT",
+            max_requests_per_second=None,
+        )
+        session = Session(
+            InProcessHost(Noop()),
+            config,
+            StaticToken("t"),
+            transport=httpx2.MockTransport(fake.handle),
+        )
+        await session.run_async()
+
+    with pytest.raises(FatalError, match="NO-SUCH-INSTRUMENT"):
+        asyncio.run(run())
+
+
+def test_non_finite_decimal_is_not_aligned():
+    from bot_runner.strategy import Instrument
+
+    inst = Instrument("QC-EUR", "QC", "EUR", Decimal("0.01"), Decimal("0.1"))
+    assert not inst.is_aligned(Decimal("NaN"), Decimal("1"))
+    assert not inst.is_aligned(Decimal("1"), Decimal("Infinity"))
+    assert not inst.is_aligned(Decimal("-Infinity"), Decimal("1"))

@@ -33,6 +33,8 @@ def positive_decimal(value: object, name: str) -> Decimal:
 
 
 def units(value: Decimal, increment: Decimal) -> int:
+    if not isinstance(value, Decimal) or not value.is_finite():
+        raise OrderRejected("value must be a finite Decimal")
     amount, exponent = coefficient(value)
     step, step_exponent = coefficient(increment)
     difference = exponent - step_exponent
@@ -49,7 +51,7 @@ def units(value: Decimal, increment: Decimal) -> int:
     )
     if remainder:
         raise OrderRejected("value must align with the configured increment")
-    return result
+    return -result if value < 0 else result
 
 
 def decimal(units: int, increment: Decimal) -> Decimal:

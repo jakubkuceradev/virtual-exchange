@@ -37,32 +37,44 @@ class RedisCommands:
 
     async def backlog(self) -> list[Command]:
         commands: list[Command] = []
-        while entries := await self._read(block_ms=None):
-            commands.extend(entries)
+        cursor = "0"
+        while True:
+            batch, cursor, raw_count = await self._read_batch(cursor, block_ms=None)
+            commands.extend(batch)
+            if raw_count == 0:
+                break
+        self._last_id = cursor
         return commands
 
     async def follow(self) -> AsyncIterator[Command]:
         while True:
-            for command in await self._read(block_ms=self._block_ms):
+            commands, self._last_id, _ = await self._read_batch(
+                self._last_id, block_ms=self._block_ms
+            )
+            for command in commands:
                 yield command
 
-    async def _read(self, block_ms: int | None) -> list[Command]:
+    async def _read_batch(
+        self, cursor: str, block_ms: int | None
+    ) -> tuple[list[Command], str, int]:
         reply = await self._redis.xread(
-            {self._key: self._last_id}, count=BATCH, block=block_ms
+            {self._key: cursor}, count=BATCH, block=block_ms
         )
         commands: list[Command] = []
+        raw_count = 0
         for _key, entries in reply or ():
             for entry_id, fields in entries:
+                raw_count += 1
                 entry_id, fields = (
                     _text(entry_id),
                     {_text(k): _text(v) for k, v in fields.items()},
                 )
-                self._last_id = entry_id
+                cursor = entry_id
                 try:
                     commands.append(parse_command(fields))
                 except InvalidCommand as error:
                     self.logger.error("skipping stream entry %s: %s", entry_id, error)
-        return commands
+        return commands, cursor, raw_count
 
 
 def _text(value: str | bytes) -> str:

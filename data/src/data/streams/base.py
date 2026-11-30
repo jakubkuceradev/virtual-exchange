@@ -97,8 +97,11 @@ class BaseStream:
                 maxlen=STREAM_MAXLEN,
                 approximate=True,
             )
-        if HEARTBEAT_FILE and records:
+        if HEARTBEAT_FILE and records and getattr(self, "TOUCHES_HEARTBEAT", True):
             Path(HEARTBEAT_FILE).touch()
+
+    def reset(self) -> None:
+        """Reset per-connection state before opening a new WebSocket."""
 
     async def run(self) -> None:
         """Consume the subscription forever, reconnecting with backoff.
@@ -116,6 +119,8 @@ class BaseStream:
         delay = RECONNECT_DELAY
         while True:
             self.received = 0
+            self.sunk = 0
+            started = time.monotonic()
             try:
                 await self._consume()
             except asyncio.CancelledError:
@@ -123,14 +128,15 @@ class BaseStream:
                 raise
             except Exception:
                 self.logger.exception("stream failed")
-            if self.received:
-                delay = RECONNECT_DELAY  # the connection worked for a while
+            if self.sunk and time.monotonic() - started >= MAX_RECONNECT_DELAY:
+                delay = RECONNECT_DELAY  # the connection stayed healthy
             self.logger.warning("reconnecting in %.0f s", delay)
             await asyncio.sleep(delay)
             delay = min(delay * 2, MAX_RECONNECT_DELAY)
 
     async def _consume(self) -> None:
         """Run one connection until it ends, counting messages in ``received``."""
+        self.reset()
         messages = records_seen = 0
         window_start = time.monotonic()
         try:
@@ -145,6 +151,7 @@ class BaseStream:
                             "sinking %d records into %s", len(records), self.STREAM_KEY
                         )
                         await self.sink(records)
+                        self.sunk += len(records)
                     elapsed = time.monotonic() - window_start
                     if elapsed >= LOG_STATS_EVERY:
                         self.logger.info(
