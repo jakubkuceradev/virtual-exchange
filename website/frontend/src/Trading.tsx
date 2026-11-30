@@ -5,7 +5,7 @@
  * Validation and outcomes come from the source (mock simulation or exchange).
  */
 import { UnstyledButton } from '@mantine/core';
-import type { CSSProperties } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { cx, money, number } from './styles';
 import { useSource } from './trading/context.tsx';
@@ -219,13 +219,22 @@ export function OrderTicket() {
     </form>
   );
 }
-/** @implemented-ui Public depth rows from the source's synchronized book. */
-export function BookRows({ side }: { side: 'asks' | 'bids' }) {
+/** Price levels shown per side; the book keeps a constant height. */
+export const BOOK_DEPTH = 6;
+
+/**
+ * @implemented-ui Public depth rows from the source's synchronized book.
+ * Shows the best BOOK_DEPTH levels and pads the far side of the spread with
+ * hidden blank rows, so the panel height does not follow the live book.
+ */
+export function BookBody({ side }: { side: 'asks' | 'bids' }) {
   const book = useSource((s) => s.market.book);
   const status = useSource((s) => s.market.status);
   const kind = useSource((s) => s.kind);
+  let rows: ReactNode;
+  let count = 1;
   if (!book)
-    return (
+    rows = (
       <tr>
         <td colSpan={3} className={cx('empty-cell')}>
           {status === 'unavailable'
@@ -234,37 +243,59 @@ export function BookRows({ side }: { side: 'asks' | 'bids' }) {
         </td>
       </tr>
     );
-  let cumulative: Decimal = '0';
-  const quotes = book[side].map(({ price, quantity }) => {
-    cumulative = add(cumulative, quantity);
-    return { price, quantity, total: cumulative };
-  });
-  const deepest = Math.max(toNumber(cumulative), Number.MIN_VALUE);
-  if (side === 'asks') quotes.reverse();
-  if (!quotes.length)
-    return (
+  else if (!book[side].length)
+    rows = (
       <tr>
         <td colSpan={3} className={cx('empty-cell')}>
           {kind === 'mock' ? 'No sample liquidity' : 'No resting orders'}
         </td>
       </tr>
     );
-  return quotes.map(({ price, quantity, total }) => (
-    <tr
-      key={price}
-      style={
-        {
-          '--depth': `${(toNumber(total) / deepest) * 100}%`,
-        } as CSSProperties
-      }
-    >
-      <td className={cx(side === 'asks' ? 'negative' : 'positive')}>
-        {money(price)}
-      </td>
-      <td>{number(quantity)}</td>
-      <td className={cx('muted')}>{number(total)}</td>
-    </tr>
-  ));
+  else {
+    let cumulative: Decimal = '0';
+    const quotes = book[side]
+      .slice(0, BOOK_DEPTH)
+      .map(({ price, quantity }) => {
+        cumulative = add(cumulative, quantity);
+        return { price, quantity, total: cumulative };
+      });
+    const deepest = Math.max(toNumber(cumulative), Number.MIN_VALUE);
+    if (side === 'asks') quotes.reverse();
+    count = quotes.length;
+    rows = quotes.map(({ price, quantity, total }) => (
+      <tr
+        key={price}
+        style={
+          {
+            '--depth': `${(toNumber(total) / deepest) * 100}%`,
+          } as CSSProperties
+        }
+      >
+        <td className={cx(side === 'asks' ? 'negative' : 'positive')}>
+          {money(price)}
+        </td>
+        <td>{number(quantity)}</td>
+        <td className={cx('muted')}>{number(total)}</td>
+      </tr>
+    ));
+  }
+  const padding = BOOK_DEPTH - count > 0 && (
+    <tbody className={cx('book-padding')} aria-hidden="true">
+      {Array.from({ length: BOOK_DEPTH - count }, (_, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: identical blank rows
+        <tr key={index}>
+          <td colSpan={3}>{'\u00a0'}</td>
+        </tr>
+      ))}
+    </tbody>
+  );
+  return (
+    <>
+      {side === 'asks' && padding}
+      <tbody id={side}>{rows}</tbody>
+      {side === 'bids' && padding}
+    </>
+  );
 }
 const statusLabel: Record<OrderStatus, string> = {
   open: 'Open',
