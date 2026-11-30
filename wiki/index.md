@@ -12,6 +12,7 @@ Project scope, development priorities, and requirements maintained here; the REA
 - [Authentication](authentication.md) — Implemented API-token branch, remaining trading integration, and possible later email delivery.
 - [Funded trading slice](trading-slice.md) — Funding/reservation/settlement rules, REST operations, and live WebSocket scope.
 - [Development setup](development.md) — Exchange/backend startup, current versions, checks, containers, and planned VM deployment.
+- [Executive summary](executive-summary.html) — High-level two-track vision (Offline Checker + Live Exchange leaderboards) and theoretical module boundaries.
 - [Visual overview](overview.html) — Dark visual document with module interactions and the first vertical slice.
 - [Development dependencies](dependencies.html) — Proposed parallel work areas, dependency strengths, and contract gates.
 - [Project scope](project-scope.md) — Purpose, public/private boundaries, conceptual responsibilities, and current status.

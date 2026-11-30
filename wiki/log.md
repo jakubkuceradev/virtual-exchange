@@ -1,5 +1,9 @@
 # Wiki Update Log
 
+## 2026-11-30
+
+* **Two-track executive summary**: Added [executive-summary.html](executive-summary.html) outlining the proposed two-track competition vision (Offline Checker Leaderboard as primary entrypoint with fluent hosted promotion, plus Live Exchange Leaderboard as differentiator supporting self-hosted compute) and its theoretical module boundaries.
+
 ## 2026-11-09
 
 * **Private market repository**: Created private `virtual-exchange-market` for the bot population, bot authentication details, and the unpublished price model. The price model stays with the bots unless access needs diverge.
