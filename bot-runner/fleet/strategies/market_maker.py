@@ -4,9 +4,11 @@ Quotes ``levels`` bids and asks around a fair price (a book's mid or
 microprice), the first ``half_spread_bps`` or ``half_spread_ticks`` away,
 shifted against its inventory, and requotes when the fair
 price moves by ``requote_bps``, the quotes are older than ``max_quote_age``
-seconds, or one of them was filled. A requote cancels the old quotes and
-places the new ones in one go (cancels first, so they never trade with each
-other), so the book is never left without its quotes while cancels confirm.
+seconds, or one of them was filled. A requote is incremental: resting
+quotes already at a wanted price stay, only the others are cancelled, and only
+the missing ones are placed, in one go (cancels first, so old and new never
+trade with each other). A fill thus re-places just the filled level, and a
+small move shifts just the edge of the ladder; the rest never leaves the book.
 It stops adding to a side once its position reaches ``max_position``.
 
 ``reference`` picks the book: ``followed`` (the external market the engine
@@ -107,12 +109,24 @@ class FleetMarketMaker(BaseStrategy):
         complete = len(current) == len(self.quote_ids) == len(live)
         if complete and not self.stale(fair, ctx):
             return None
-        # Replace in one go: the old quotes go first, then the new ones.
-        cancels = [Cancel(o.order_id) for o in live]
-        self.cancelled.update(o.order_id for o in live)
-        quotes = self.quote(fair, ctx)
-        self.quote_ids = {q.client_order_id for q in quotes}
-        return [*cancels, *quotes]
+        # Keep what is already where it should be; cancel the rest, then place
+        # what is missing.
+        spare: dict[tuple[Side, Decimal], list] = {}
+        for order in live:
+            spare.setdefault((order.side, order.limit_price), []).append(order)
+        kept, places = [], []
+        for quote in self.quote(fair, ctx):
+            resting = spare.get((quote.side, quote.price))
+            if resting:
+                kept.append(resting.pop())
+            else:
+                places.append(quote)
+        unwanted = [order for orders in spare.values() for order in orders]
+        self.cancelled.update(order.order_id for order in unwanted)
+        self.quote_ids = {o.client_order_id for o in kept} | {
+            q.client_order_id for q in places
+        }
+        return [*(Cancel(o.order_id) for o in unwanted), *places] or None
 
     def stale(self, fair: Decimal, ctx) -> bool:
         if self.quoted_fair is None or self.quoted_at is None:
