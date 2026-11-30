@@ -11,6 +11,12 @@ trade with each other). A fill thus re-places just the filled level, and a
 small move shifts just the edge of the ladder; the rest never leaves the book.
 It stops adding to a side once its position reaches ``max_position``.
 
+Quotes are post-only: a ladder that would reach someone else's resting quote
+on this exchange is shifted back to one tick behind it, keeping its spacing.
+Makers that briefly disagree on the fair price (one has requoted, another
+not yet; different inventory skews) then queue beside each other instead of
+trading with each other and sweeping the top of the book.
+
 ``reference`` picks the book: ``followed`` (the external market the engine
 follows; while the engine falls back to the exchange's own book the maker
 leaves its quotes alone rather than chase itself) or ``exchange`` (this
@@ -146,7 +152,7 @@ class FleetMarketMaker(BaseStrategy):
         else:
             # Half a tick less: rounding outwards to the tick adds up to one.
             inner = (self.half_spread_ticks - Decimal("0.5")) * tick
-        orders = []
+        bids, asks = [], []
         for level in range(self.levels):
             if self.level_step_ticks is None:
                 distance = inner + center * self.level_step * level
@@ -156,11 +162,30 @@ class FleetMarketMaker(BaseStrategy):
             if size <= 0:
                 continue
             if position < self.max_position:
-                price = ctx.instrument.align_price(center - distance, Side.BUY)
-                orders.append(Place(Side.BUY, price, size))
+                bids.append(
+                    (ctx.instrument.align_price(center - distance, Side.BUY), size)
+                )
             if position > -self.max_position:
-                price = ctx.instrument.align_price(center + distance, Side.SELL)
-                orders.append(Place(Side.SELL, price, size))
+                asks.append(
+                    (ctx.instrument.align_price(center + distance, Side.SELL), size)
+                )
+        # Post-only: stay a tick behind others' best quote on the other side.
+        other_ask = others_best(ctx.exchange_book.asks, ctx, Side.SELL)
+        if bids and other_ask is not None:
+            excess = bids[0][0] - (other_ask.price - tick)
+            if excess > 0:
+                bids = [(price - excess, size) for price, size in bids]
+        other_bid = others_best(ctx.exchange_book.bids, ctx, Side.BUY)
+        if asks and other_bid is not None:
+            excess = (other_bid.price + tick) - asks[0][0]
+            if excess > 0:
+                asks = [(price + excess, size) for price, size in asks]
+        orders = []
+        for level in range(max(len(bids), len(asks))):
+            if level < len(bids):
+                orders.append(Place(Side.BUY, *bids[level]))
+            if level < len(asks):
+                orders.append(Place(Side.SELL, *asks[level]))
         self.quoted_fair, self.quoted_at = fair, ctx.now
         return orders
 
