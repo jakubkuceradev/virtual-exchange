@@ -59,6 +59,8 @@ services:
       BOT_TOKENS_DIR: /run/bot-tokens
       MARKET_BOOK_STREAM: hyperliquid_ob_snapshot_fast
       MARKET_TRADES_STREAM: hyperliquid_trades
+      # Each operator bot waits 20-150 ms at random before its orders go out.
+      ACTION_LATENCY: "20-150"
     volumes:
       - ./.secrets/bot-tokens:/run/bot-tokens:ro
     secrets: [redis-operators-password]

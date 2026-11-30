@@ -23,7 +23,7 @@ That is why their GHCR packages may be public.
 | `exchange` | 8000 | `GET /health` | `EXCHANGE_AUTH_CONFIG`, `EXCHANGE_TRADING_CONFIG` | `/var/lib/virtual-exchange` (`EXCHANGE_STATE_DIR`, set by the image) |
 | `website-backend` | 8000 | `GET /health` | `WEBSITE_STATE_DIR`, `WEBSITE_EXCHANGE_TOKEN_FILE`, `WEBSITE_EXCHANGE_URL`; bots: `WEBSITE_REDIS_URL`, `WEBSITE_REDIS_PASSWORD_FILE`, `WEBSITE_BOT_ENGINE_ID` | `/var/lib/virtual-exchange-website` when `WEBSITE_STATE_DIR` points there |
 | `website` | 8080 | `GET /healthz` (website only) | `EXCHANGE_UPSTREAM`, `WEBSITE_BACKEND_UPSTREAM` (both required) | none |
-| `bot-runner` | none | heartbeat file fresh within 30 s | `EXCHANGE_URL`, `REDIS_URL` (names the ACL user), `REDIS_PASSWORD_FILE`, `BOT_TOKENS_DIR`, `ENGINE_ID`; operator engines also `MARKET_BOOK_STREAM`, `MARKET_TRADES_STREAM` | none |
+| `bot-runner` | none | heartbeat file fresh within 30 s | `EXCHANGE_URL`, `REDIS_URL` (names the ACL user), `REDIS_PASSWORD_FILE`, `BOT_TOKENS_DIR`, `ENGINE_ID`; operator engines also `MARKET_BOOK_STREAM`, `MARKET_TRADES_STREAM`, optionally `ACTION_LATENCY` (ms, `MIN-MAX`) | none |
 | `data` | none | heartbeat file fresh within 30 s (a record arrived) | `REDIS_URL` (names the ACL user), `REDIS_PASSWORD_FILE`, optional `DATA_COIN` | none |
 
 - **exchange:** each variable names a JSON file
@@ -90,7 +90,7 @@ default stack and the CI container check are unchanged:
   and the fleet accounts `mm-01`..`mm-15`, `tk-01`..`tk-15` have unlimited
   funding. The dev stack also runs the `bot-runner-operators` engine
   (`ENGINE_ID=operators`) against that exchange, whose bots follow
-  Hyperliquid, and `bot-launcher`, a one-shot `bot-runner launch` of
+  Hyperliquid and send their orders 20-150 ms late (`ACTION_LATENCY`), and `bot-launcher`, a one-shot `bot-runner launch` of
   `bot-runner/fleet/operators.toml` (mounted read-only, fleet on `QCX-EUR`) on
   every `up`. Until operator bots are managed in the website registry,
   `dev/operator-bot.sh start mm-1 bot-runner/examples/follow_maker.py` starts

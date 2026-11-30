@@ -2,7 +2,7 @@
 
 ## 2026-11-30
 
-* **Slower, shallower operator bots**: Sessions take an optional action latency (`SessionConfig.action_latency`, engine `ACTION_LATENCY` in ms as `MIN-MAX`): before sending an event's orders and cancels they wait a uniformly random time in that range. Fleet makers quoting in bps now show one level and the tick-tight makers two, about 18 book levels a side instead of 34.
+* **Slower, shallower operator bots**: Sessions take an optional action latency (`SessionConfig.action_latency`, engine `ACTION_LATENCY` in ms as `MIN-MAX`): before sending an event's orders and cancels they wait a uniformly random time in that range. Fleet makers quoting in bps now show one level and the tick-tight makers two, about 18 book levels a side instead of 34. The dev stack's operators engine uses 20-150 ms.
 
 ## 2026-11-29
 
