@@ -1,12 +1,17 @@
-"""Fleet market maker: quotes around the market it follows, on this exchange.
+"""Fleet market maker: quotes around a fair price, on this exchange.
 
-Quotes ``levels`` bids and asks around a fair price (the followed book's mid
-or microprice), the first ``half_spread_bps`` or ``half_spread_ticks`` away,
+Quotes ``levels`` bids and asks around a fair price (a book's mid or
+microprice), the first ``half_spread_bps`` or ``half_spread_ticks`` away,
 shifted against its inventory, and requotes when the fair
 price moves by ``requote_bps`` or the quotes are older than
 ``max_quote_age`` seconds. It stops adding to a side once its position
-reaches ``max_position``. While the engine falls back to the exchange's own
-book it leaves its quotes alone rather than chase itself.
+reaches ``max_position``.
+
+``reference`` picks the book: ``followed`` (the external market the engine
+follows; while the engine falls back to the exchange's own book the maker
+leaves its quotes alone rather than chase itself) or ``exchange`` (this
+exchange's own book, leaving out price levels that hold only the maker's own
+orders, so it prices off everyone else and quotes in either case).
 
 The launcher sets ``PARAMS`` per bot (appended to this file); anything not
 given takes its value from ``DEFAULTS``.
@@ -14,7 +19,7 @@ given takes its value from ``DEFAULTS``.
 
 from decimal import Decimal
 
-from bot_runner.strategy import BaseStrategy, CancelAll, Place, Side
+from bot_runner.strategy import BaseStrategy, BookLevel, CancelAll, Place, Side
 
 DEFAULTS = {
     "half_spread_bps": 5,  # distance of the first level from the fair price
@@ -29,6 +34,7 @@ DEFAULTS = {
     "requote_bps": 2,
     "max_quote_age": 30,  # seconds
     "fair": "mid",  # or "microprice"
+    "reference": "followed",  # or "exchange"
 }
 PARAMS: dict = {}
 
@@ -52,12 +58,17 @@ class FleetMarketMaker(BaseStrategy):
         self.requote = Decimal(str(p["requote_bps"])) * BPS
         self.max_quote_age = float(p["max_quote_age"])
         self.use_microprice = p["fair"] == "microprice"
+        self.on_exchange = p["reference"] == "exchange"
         self.quoted_fair: Decimal | None = None
         self.quoted_at = None
         self.cancelling = False
 
-    def fair_price(self, book) -> Decimal | None:
-        bid, ask = book.best_bid, book.best_ask
+    def fair_price(self, ctx) -> Decimal | None:
+        if self.on_exchange:
+            bid = others_best(ctx.exchange_book.bids, ctx, Side.BUY)
+            ask = others_best(ctx.exchange_book.asks, ctx, Side.SELL)
+        else:
+            bid, ask = ctx.book.best_bid, ctx.book.best_ask
         if bid is None or ask is None:
             return None
         total = bid.quantity + ask.quantity
@@ -78,9 +89,9 @@ class FleetMarketMaker(BaseStrategy):
         return None
 
     def refresh(self, ctx):
-        if ctx.market_source == "exchange" or ctx.pending:
+        if ctx.pending or (ctx.market_source == "exchange" and not self.on_exchange):
             return None
-        fair = self.fair_price(ctx.book)
+        fair = self.fair_price(ctx)
         if fair is None:
             return None
         if ctx.open_orders:
@@ -121,3 +132,17 @@ class FleetMarketMaker(BaseStrategy):
                 orders.append(Place(Side.SELL, price, size))
         self.quoted_fair, self.quoted_at = fair, ctx.now
         return orders
+
+
+def others_best(levels, ctx, side: Side) -> BookLevel | None:
+    """The best level once the maker's own open orders are taken out of it."""
+    own: dict[Decimal, Decimal] = {}
+    for order in ctx.open_orders.values():
+        if order.side is side:
+            price = order.limit_price
+            own[price] = own.get(price, Decimal(0)) + order.remaining_quantity
+    for level in levels:
+        rest = level.quantity - own.get(level.price, Decimal(0))
+        if rest > 0:
+            return BookLevel(level.price, rest)
+    return None

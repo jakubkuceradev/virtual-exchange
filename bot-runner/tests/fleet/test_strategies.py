@@ -18,6 +18,7 @@ from bot_runner.strategy import (
     Place,
     Side,
     TimeInForce,
+    Trade,
 )
 
 D = Decimal
@@ -35,7 +36,9 @@ def book(bid: str, ask: str, bid_size="1", ask_size="1") -> Book:
     return Book((BookLevel(D(bid), D(bid_size)),), (BookLevel(D(ask), D(ask_size)),))
 
 
-def ctx(the_book, *, at=T0, position="0", orders=(), source="hyperliquid"):
+def ctx(
+    the_book, *, at=T0, position="0", orders=(), source="hyperliquid", exchange=None
+):
     return Context(
         "mm",
         BTC,
@@ -45,6 +48,7 @@ def ctx(the_book, *, at=T0, position="0", orders=(), source="hyperliquid"):
         Balances(D("0"), D(position)),
         at,
         source,
+        exchange_book=the_book if exchange is None else exchange,
     )
 
 
@@ -145,7 +149,7 @@ def test_the_maker_requotes_after_the_price_moves_and_ignores_its_own_book(tmp_p
 
 def test_the_microprice_leans_toward_the_thinner_side(tmp_path):
     mm = strategy("market_maker.py", tmp_path, fair="microprice")
-    assert mm.fair_price(book("100", "101", "1", "3")) == D("100.25")
+    assert mm.fair_price(ctx(book("100", "101", "1", "3"))) == D("100.25")
 
 
 # ---- Taker ----
@@ -159,6 +163,95 @@ def feed(taker, mids, start=T0, step=1.0):
         b = book(str(D(mid) - 1), str(D(mid) + 1))
         result = taker.on_ob_change(b, ctx(b, at=at))
     return result
+
+
+def test_an_exchange_maker_prices_off_others_on_this_exchange(tmp_path):
+    mm = strategy(
+        "market_maker.py", tmp_path, half_spread_bps=10, levels=1, reference="exchange"
+    )
+    followed = book("90000", "90010")  # ignored
+    # Its own 0.01 bid rests on top of 59999; others bid 59990 and ask 60010.
+    mine = resting("59999")
+    exchange = Book(
+        (BookLevel(D("59999"), D("0.01")), BookLevel(D("59990"), D("1"))),
+        (BookLevel(D("60010"), D("1")),),
+    )
+    view = ctx(followed, exchange=exchange, orders=[mine])
+    assert mm.fair_price(view) == D("60000")  # its own level left out
+    # It quotes on the exchange's own book too, where followers stand still.
+    fresh = strategy(
+        "market_maker.py", tmp_path, half_spread_bps=10, levels=1, reference="exchange"
+    )
+    on_exchange = ctx(exchange, source="exchange")
+    assert [o.side for o in fresh.on_ob_change(exchange, on_exchange)] == [
+        Side.BUY,
+        Side.SELL,
+    ]
+
+
+# ---- Copier ----
+
+
+def hyperliquid_trade(aggressor: Side, quantity: str) -> Trade:
+    return Trade(
+        "hyperliquid:1", D("60000"), D(quantity), aggressor.opposite, T0, "", ""
+    )
+
+
+def test_the_copier_repeats_a_followed_trade_through_this_exchanges_price(tmp_path):
+    cp = strategy(
+        "copier.py",
+        tmp_path,
+        probability=1,
+        max_size="0.02",
+        slippage_bps=10,
+        book_share="1",
+    )
+    view = ctx(book("90000", "90010"), exchange=book("59990", "60010"))
+    # A 0.5 BTC buy is copied at the size cap, 10 bps through this ask.
+    buy = cp.on_trade(hyperliquid_trade(Side.BUY, "0.5"), view)
+    assert shape(buy) == (Side.BUY, D("60070.1"), D("0.02"), TimeInForce.IOC)
+    sell = cp.on_trade(hyperliquid_trade(Side.SELL, "0.0001"), view)
+    assert shape(sell) == (Side.SELL, D("59930.0"), D("0.001"), TimeInForce.IOC)
+
+
+def test_the_copier_sizes_to_the_volume_within_its_limit(tmp_path):
+    cp = strategy(
+        "copier.py",
+        tmp_path,
+        probability=1,
+        max_size="1",
+        slippage_bps=10,
+        book_share="0.5",
+        min_size="0.002",
+    )
+    asks = (
+        BookLevel(D("60010"), D("0.004")),
+        BookLevel(D("60050"), D("0.006")),  # inside the limit of 60070.1
+        BookLevel(D("60100"), D("5")),  # beyond it: not counted
+    )
+    view = ctx(book("1", "2"), exchange=Book((BookLevel(D("59990"), D("1")),), asks))
+    # Half of the 0.010 BTC within reach, not the followed trade's 0.5.
+    buy = cp.on_trade(hyperliquid_trade(Side.BUY, "0.5"), view)
+    assert buy.quantity == D("0.005")
+    thin = Book((), (BookLevel(D("60010"), D("0.003")),))  # half is under min_size
+    assert cp.on_trade(hyperliquid_trade(Side.BUY, "0.5"), ctx(thin)) is None
+    # No bids on this exchange: nothing to sell into, whatever the followed book.
+    assert cp.on_trade(hyperliquid_trade(Side.SELL, "0.5"), ctx(thin)) is None
+
+
+def test_the_copier_rolls_dice_keeps_its_limit_and_ignores_its_own_book(tmp_path):
+    b = book("59990", "60010")
+    buy = hyperliquid_trade(Side.BUY, "0.01")
+    never = strategy("copier.py", tmp_path, probability=0)
+    assert never.on_trade(buy, ctx(b)) is None
+    cp = strategy("copier.py", tmp_path, probability=1, max_position="0.1")
+    assert cp.on_trade(buy, ctx(b, position="0.1")) is None  # at the limit
+    assert cp.on_trade(hyperliquid_trade(Side.SELL, "0.01"), ctx(b, position="0.1"))
+    assert cp.on_trade(buy, ctx(b, source="exchange")) is None
+    some = strategy("copier.py", tmp_path, probability=0.3, seed=1)
+    copied = sum(some.on_trade(buy, ctx(b)) is not None for _ in range(1000))
+    assert 250 < copied < 350
 
 
 def test_momentum_buys_a_rising_market_through_the_ask(tmp_path):

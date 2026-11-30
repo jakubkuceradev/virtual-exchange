@@ -133,13 +133,14 @@ class Session:
 
     def context(self) -> Context:
         """A read-only snapshot of the state strategies may see."""
+        if self._book_view is None or self._book_view[0] != self.book.version:
+            self._book_view = (self.book.version, self.book.snapshot())
+        exchange_book = self._book_view[1]
         market = self._market if self._external else None
         if market is not None and market.book is not None:
             book, source = market.book, market.source
         else:
-            if self._book_view is None or self._book_view[0] != self.book.version:
-                self._book_view = (self.book.version, self.book.snapshot())
-            book, source = self._book_view[1], "exchange"
+            book, source = exchange_book, "exchange"
         return Context(
             account_id=self.account_id,
             instrument=self.instrument,
@@ -149,6 +150,7 @@ class Session:
             balances=self.balances,
             now=datetime.now(UTC),
             market_source=source,
+            exchange_book=exchange_book,
         )
 
     # ---- Running ---------------------------------------------------------

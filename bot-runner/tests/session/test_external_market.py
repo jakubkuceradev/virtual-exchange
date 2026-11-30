@@ -75,7 +75,10 @@ def test_the_external_market_is_used_while_fresh_with_exchange_fallback():
                 await until(
                     lambda: ("book", "hyperliquid", D("90002")) in strategy.events
                 )
-                assert session.context().market_source == "hyperliquid"
+                context = session.context()
+                assert context.market_source == "hyperliquid"
+                # The exchange's own book stays visible beside the followed one.
+                assert context.exchange_book.best_bid.price == D("99")
 
                 # No external book for 5 s: back to the exchange's book and trades.
                 market.book_at = datetime.now(UTC) - timedelta(seconds=6)

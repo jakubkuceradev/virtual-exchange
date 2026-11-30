@@ -15,12 +15,14 @@ FLEET = Path(__file__).parents[2] / "fleet" / "operators.toml"
 KEY = "bot-runner:operators:commands"
 
 
-def test_the_fleet_has_15_makers_and_15_takers_that_all_load(tmp_path):
+def test_the_fleet_has_its_makers_takers_and_copiers_that_all_load(tmp_path):
     fleet = load_fleet(FLEET)
     assert fleet.engine_id == "operators"
     names = [bot.name for bot in fleet.bots]
     assert sum(n.startswith("mm-") for n in names) == 15
     assert sum(n.startswith("tk-") for n in names) == 15
+    assert sum(n.startswith("qm-") for n in names) == 5  # priced off QCX itself
+    assert sum(n.startswith("cp-") for n in names) == 5
     for bot in fleet.bots:
         command = parse_command({"command": json.dumps(bot.start_command())})
         assert isinstance(command, StartBot)

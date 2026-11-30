@@ -1,12 +1,15 @@
 """Hyperliquid messages become Redis records, through reconnects."""
 
 import asyncio
+import itertools
 import json
+import time
 
 import fakeredis
 import msgspec
 
 from data.streams import OrderBookDeltaStream, TradesStream, base
+from data.streams import trades as trades_module
 
 TIME = 1_764_324_000_000
 decode = msgspec.msgpack.Decoder().decode
@@ -24,18 +27,22 @@ def l2_diff() -> str:
     return json.dumps({"channel": "l2", "data": {"u": {**diff, "r": [[], []]}}})
 
 
-def trades() -> str:
-    trade = {
+def trade(tid: int = 7) -> dict:
+    return {
         "coin": "BTC",
         "side": "B",
         "px": "100.5",
         "sz": "0.2",
         "hash": "0x1",
-        "tid": 7,
+        "tid": tid,
         "time": TIME,
         "users": ["a", "b"],
     }
-    return json.dumps({"channel": "trades", "data": [trade]})
+
+
+def trades(*tids: int) -> str:
+    batch = [trade(tid) for tid in tids or (7,)]
+    return json.dumps({"channel": "trades", "data": batch})
 
 
 def fake_hyperliquid(messages: list[str]):
@@ -108,3 +115,37 @@ def test_trades_keep_only_the_public_fields(monkeypatch):
     assert records[:1] == [
         {"side": "B", "px": "100.5", "sz": "0.2", "hash": "0x1", "tid": 7, "time": TIME}
     ]
+
+
+def test_trades_of_one_batch_are_written_apart(monkeypatch):
+    stream = TradesStream()
+    written: list[tuple[int, float]] = []
+
+    async def record(self, records):
+        written.extend((r["tid"], time.monotonic()) for r in records)
+
+    monkeypatch.setattr(base.BaseStream, "sink", record)
+
+    async def main():
+        await stream.sink(stream.process(json.loads(trades(1, 2, 3))["data"]))
+        async with asyncio.timeout(5):
+            while len(written) < 3:
+                await asyncio.sleep(0.01)
+
+    asyncio.run(main())
+    assert [tid for tid, _ in written] == [1, 2, 3]
+    gaps = [b - a for (_, a), (_, b) in itertools.pairwise(written)]
+    assert all(gap >= 0.18 for gap in gaps), gaps
+
+
+def test_a_full_trade_backlog_drops_the_oldest(monkeypatch):
+    monkeypatch.setattr(trades_module, "TRADE_BACKLOG", 3)
+    stream = TradesStream()
+
+    async def stalled_writer():
+        await asyncio.Event().wait()  # Redis never takes a trade
+
+    monkeypatch.setattr(stream, "_write", stalled_writer)
+    asyncio.run(stream.sink([{"tid": n} for n in range(5)]))
+    assert [t["tid"] for t in stream.backlog] == [2, 3, 4]
+    assert stream.dropped == 2

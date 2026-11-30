@@ -23,6 +23,10 @@ class Context:
     #: Where ``book`` and ``on_trade`` come from: ``exchange``, or an external
     #: venue such as ``hyperliquid`` on engines configured with one.
     market_source: str = "exchange"
+    #: This exchange's own book for the instrument, always, including the
+    #: bot's own orders; the same as ``book`` when ``market_source`` is
+    #: ``exchange``.
+    exchange_book: Book = Book()
 
     def orders_on(self, side: Side) -> list[Order]:
         """Open orders on one side, best price first."""
