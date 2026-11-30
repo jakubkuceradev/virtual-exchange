@@ -4,6 +4,7 @@ Each Redis stream entry has one field, ``command``, holding JSON::
 
     {"type": "start", "bot_run_id": "r1", "account_id": "a1",
      "instrument_id": "ABC-USD",            # optional
+     "action_latency_ms": [10, 60],         # optional; overrides the engine's
      "strategy": {"id": "s1", "name": "Market maker", "source": "<.py text>"}}
 
     {"type": "stop", "bot_run_id": "r1"}
@@ -34,6 +35,16 @@ class StartBot:
     account_id: str
     strategy: StrategySource
     instrument_id: str | None = None
+    #: Milliseconds (min, max); None takes the engine's ``ACTION_LATENCY``.
+    action_latency_ms: tuple[float, float] | None = None
+
+    @property
+    def action_latency(self) -> tuple[float, float] | None:
+        """The override in seconds, or None."""
+        if self.action_latency_ms is None:
+            return None
+        low, high = self.action_latency_ms
+        return low / 1000, high / 1000
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +76,7 @@ def parse_command(fields: dict[str, str]) -> Command:
                     _text(strategy, "source"),
                 ),
                 instrument_id=instrument,
+                action_latency_ms=_latency(raw.get("action_latency_ms")),
             )
     except (ValueError, KeyError, TypeError) as error:
         raise InvalidCommand(f"malformed command: {error!r}") from None
@@ -76,3 +88,16 @@ def _text(raw: dict[str, Any], key: str) -> str:
     if not isinstance(value, str) or not value:
         raise TypeError(f"{key} must be a non-empty string")
     return value
+
+
+def _latency(value: Any) -> tuple[float, float] | None:
+    if value is None:
+        return None
+    if not isinstance(value, list) or len(value) != 2:
+        raise TypeError("action_latency_ms must be [min, max]")
+    if not all(isinstance(v, int | float) and not isinstance(v, bool) for v in value):
+        raise TypeError("action_latency_ms must hold numbers")
+    low, high = float(value[0]), float(value[1])
+    if not 0 <= low <= high:
+        raise ValueError("action_latency_ms needs 0 <= min <= max")
+    return low, high

@@ -219,6 +219,13 @@ one-shot launcher run whenever the application starts. It writes a start
 command per bot (run ID `fleet:<name>`, one account per bot) with the bot's
 parameters appended to the strategy source as `PARAMS`, and stops fleet bots
 no longer in the file; identical repeated starts are ignored by the engine.
+Decided 2026-11-30, measured on the dev stack: the spread was over 10 ticks
+half the time (median 99 ticks) because makers left a filled quote unreplaced
+and requoted by cancelling, waiting for every cancel, then quoting, two action
+latencies without quotes. Makers now replace quotes in one action list and
+requote on a fill, and the three tick-tight makers ladder three levels a tick
+apart with a start-command latency override (`action_latency_ms`, 10-60 ms)
+while the rest keep 100-1500 ms.
 Decided 2026-11-30: 5 makers (`qm-*`) price off QCX-EUR's own book, leaving
 out their own quotes, so they react to participants; 5 copiers (`cp-*`)
 repeat random Hyperliquid trades on QCX-EUR, each copy sized to QCX-EUR's book

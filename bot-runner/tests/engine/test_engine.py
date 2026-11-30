@@ -74,9 +74,30 @@ def test_commands_parse_and_malformed_ones_are_refused():
         {"command": '{"type": "stop", "bot_run_id": ""}'},
         {"command": json.dumps(raw | {"strategy": {"id": "s1"}})},
         {"command": json.dumps(raw | {"instrument_id": 5})},
+        {"command": json.dumps(raw | {"action_latency_ms": [60, 10]})},
+        {"command": json.dumps(raw | {"action_latency_ms": [10]})},
+        {"command": json.dumps(raw | {"action_latency_ms": ["10", "60"]})},
     ):
         with pytest.raises(InvalidCommand):
             parse_command(bad)
+
+
+def test_a_start_may_override_the_engines_action_latency():
+    raw = {
+        "type": "start",
+        "bot_run_id": "r1",
+        "account_id": "a1",
+        "action_latency_ms": [10, 60],
+        "strategy": {"id": "s1", "name": "MM", "source": BOT},
+    }
+    command = parse_command({"command": json.dumps(raw)})
+    assert command.action_latency == (0.01, 0.06)
+    config = EngineConfig("http://x", "redis://x", action_latency=(0.1, 1.5))
+    assert config.session("r1", None, command.action_latency).action_latency == (
+        0.01,
+        0.06,
+    )
+    assert config.session("r1", None).action_latency == (0.1, 1.5)
 
 
 # ---- Engine lifecycle --------------------------------------------------------

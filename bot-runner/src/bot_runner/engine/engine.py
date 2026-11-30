@@ -263,7 +263,9 @@ class Engine:
     def create_session(
         self, command: StartBot, host: StrategyHost, credentials: CredentialProvider
     ) -> Session:
-        config = self.config.session(command.bot_run_id, command.instrument_id)
+        config = self.config.session(
+            command.bot_run_id, command.instrument_id, command.action_latency
+        )
         return Session(
             host, config, credentials, transport=self._transport, market=self.market
         )

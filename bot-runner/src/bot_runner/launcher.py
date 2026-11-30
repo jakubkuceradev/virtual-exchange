@@ -11,6 +11,7 @@ an engine and lists bots::
     account_id = "mm-01"
     strategy = "strategies/market_maker.py"   # relative to the fleet file
     params = { half_spread_bps = 5 }
+    action_latency_ms = [10, 60]              # optional; else the engine's
 
 For each bot it writes a start command to the engine's stream, with the
 strategy's source and the bot's parameters appended as ``PARAMS = {...}``.
@@ -46,6 +47,8 @@ class FleetBot:
     strategy: Path
     params: dict[str, Any] = field(default_factory=dict)
     instrument_id: str | None = None  # None: the engine's first listed instrument
+    #: [min, max] milliseconds instead of the engine's ACTION_LATENCY.
+    action_latency_ms: list[float] | None = None
 
     @property
     def run_id(self) -> str:
@@ -73,6 +76,8 @@ class FleetBot:
         }
         if self.instrument_id:
             command["instrument_id"] = self.instrument_id
+        if self.action_latency_ms is not None:
+            command["action_latency_ms"] = list(self.action_latency_ms)
         return command
 
 
@@ -103,6 +108,7 @@ def load_fleet(path: Path) -> Fleet:
                 strategy=(path.parent / entry["strategy"]).resolve(),
                 params=dict(entry.get("params", {})),
                 instrument_id=entry.get("instrument_id", raw.get("instrument_id")),
+                action_latency_ms=entry.get("action_latency_ms"),
             )
         except (KeyError, TypeError) as error:
             raise FleetError(f"bot entry {entry!r} is missing {error}") from None
