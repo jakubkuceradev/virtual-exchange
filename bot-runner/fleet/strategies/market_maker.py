@@ -3,9 +3,11 @@
 Quotes ``levels`` bids and asks around a fair price (a book's mid or
 microprice), the first ``half_spread_bps`` or ``half_spread_ticks`` away,
 shifted against its inventory, and requotes when the fair
-price moves by ``requote_bps`` or the quotes are older than
-``max_quote_age`` seconds. It stops adding to a side once its position
-reaches ``max_position``.
+price moves by ``requote_bps``, the quotes are older than ``max_quote_age``
+seconds, or one of them was filled. A requote cancels the old quotes and
+places the new ones in one go (cancels first, so they never trade with each
+other), so the book is never left without its quotes while cancels confirm.
+It stops adding to a side once its position reaches ``max_position``.
 
 ``reference`` picks the book: ``followed`` (the external market the engine
 follows; while the engine falls back to the exchange's own book the maker
@@ -19,7 +21,7 @@ given takes its value from ``DEFAULTS``.
 
 from decimal import Decimal
 
-from bot_runner.strategy import BaseStrategy, BookLevel, CancelAll, Place, Side
+from bot_runner.strategy import BaseStrategy, BookLevel, Cancel, Place, Side
 
 DEFAULTS = {
     "half_spread_bps": 5,  # distance of the first level from the fair price
@@ -61,7 +63,9 @@ class FleetMarketMaker(BaseStrategy):
         self.on_exchange = p["reference"] == "exchange"
         self.quoted_fair: Decimal | None = None
         self.quoted_at = None
-        self.cancelling = False
+        #: Client IDs of the latest quotes, and orders already asked to cancel.
+        self.quote_ids: set[str] = set()
+        self.cancelled: set[str] = set()
 
     def fair_price(self, ctx) -> Decimal | None:
         if self.on_exchange:
@@ -94,13 +98,18 @@ class FleetMarketMaker(BaseStrategy):
         fair = self.fair_price(ctx)
         if fair is None:
             return None
-        if ctx.open_orders:
-            if not self.cancelling and self.stale(fair, ctx):
-                self.cancelling = True
-                return CancelAll()
+        self.cancelled &= set(ctx.open_orders)  # forget finished orders
+        live = [o for o in ctx.open_orders.values() if o.order_id not in self.cancelled]
+        current = [o for o in live if o.client_order_id in self.quote_ids]
+        complete = len(current) == len(self.quote_ids) == len(live)
+        if complete and not self.stale(fair, ctx):
             return None
-        self.cancelling = False
-        return self.quote(fair, ctx)
+        # Replace in one go: the old quotes go first, then the new ones.
+        cancels = [Cancel(o.order_id) for o in live]
+        self.cancelled.update(o.order_id for o in live)
+        quotes = self.quote(fair, ctx)
+        self.quote_ids = {q.client_order_id for q in quotes}
+        return [*cancels, *quotes]
 
     def stale(self, fair: Decimal, ctx) -> bool:
         if self.quoted_fair is None or self.quoted_at is None:

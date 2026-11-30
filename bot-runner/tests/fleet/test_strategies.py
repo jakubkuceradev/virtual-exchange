@@ -1,5 +1,6 @@
 """The fleet strategies, called directly with hand-made contexts."""
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -10,7 +11,7 @@ from bot_runner.strategy import (
     Balances,
     Book,
     BookLevel,
-    CancelAll,
+    Cancel,
     Context,
     Instrument,
     Order,
@@ -132,19 +133,51 @@ def test_inventory_skews_the_quotes_and_a_full_position_stops_buying(tmp_path):
     assert [o.side for o in full.on_ob_change(b, ctx(b, position="0.5"))] == [Side.SELL]
 
 
-def test_the_maker_requotes_after_the_price_moves_and_ignores_its_own_book(tmp_path):
+def resting_quotes(quotes) -> list[Order]:
+    """The maker's placed quotes as the exchange reports them, IDs q0, q1..."""
+    return [
+        replace(
+            resting(str(q.price), q.side),
+            order_id=f"q{i}",
+            client_order_id=q.client_order_id,
+            quantity=q.quantity,
+            remaining_quantity=q.quantity,
+        )
+        for i, q in enumerate(quotes)
+    ]
+
+
+def test_the_maker_replaces_its_quotes_in_one_go_after_the_price_moves(tmp_path):
     mm = strategy(
         "market_maker.py", tmp_path, half_spread_bps=10, levels=1, requote_bps=2
     )
     b = book("59990", "60010")
-    mm.on_ob_change(b, ctx(b))
-    quoted = [resting("59940.0")]
+    quoted = resting_quotes(mm.on_ob_change(b, ctx(b)))
     small = book("59995", "60015")  # 0.8 bps: keep
     assert mm.on_ob_change(small, ctx(small, orders=quoted)) is None
-    big = book("60020", "60040")  # 5 bps: pull, once
-    assert mm.on_ob_change(big, ctx(big, orders=quoted)) == CancelAll()
-    assert mm.on_ob_change(big, ctx(big, orders=quoted)) is None
+    big = book("60020", "60040")  # 5 bps: cancel both and quote anew, at once
+    actions = mm.on_ob_change(big, ctx(big, orders=quoted))
+    assert actions[:2] == [Cancel("q0"), Cancel("q1")]
+    assert shape(actions[2:]) == [
+        (Side.BUY, D("59969.9"), D("0.01")),
+        (Side.SELL, D("60090.1"), D("0.01")),
+    ]
+    # Until the cancels confirm, the old quotes are not cancelled twice.
+    new = [
+        replace(o, order_id=f"n{i}") for i, o in enumerate(resting_quotes(actions[2:]))
+    ]
+    assert mm.on_ob_change(big, ctx(big, orders=quoted + new)) is None
     assert mm.on_ob_change(big, ctx(big, source="exchange")) is None
+
+
+def test_the_maker_requotes_as_soon_as_a_quote_is_filled(tmp_path):
+    mm = strategy("market_maker.py", tmp_path, half_spread_bps=10, levels=1)
+    b = book("59990", "60010")
+    bid, ask = resting_quotes(mm.on_ob_change(b, ctx(b)))
+    # The ask was taken; the price has not moved and the quotes are fresh.
+    actions = mm.on_ob_change(b, ctx(b, orders=[bid], position="-0.01"))
+    assert actions[0] == Cancel(bid.order_id)
+    assert [o.side for o in actions[1:]] == [Side.BUY, Side.SELL]
 
 
 def test_the_microprice_leans_toward_the_thinner_side(tmp_path):
