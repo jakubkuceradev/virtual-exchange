@@ -82,7 +82,8 @@ class EngineConfig:
     def from_env(cls) -> EngineConfig:
         """EXCHANGE_URL, REDIS_URL, BOT_TOKENS_DIR; optional REDIS_PASSWORD_FILE,
         ENGINE_ID, ENGINE_HEARTBEAT_FILE, CALLBACK_TIMEOUT (seconds),
-        ACTION_LATENCY (milliseconds), and MARKET_BOOK_STREAM with
+        ACTION_LATENCY (milliseconds), MAX_REQUESTS_PER_SECOND (per bot;
+        0 disables pacing), and MARKET_BOOK_STREAM with
         MARKET_TRADES_STREAM and MARKET_SOURCE."""
         redis_url = os.environ.get("REDIS_URL")
         if not redis_url:
@@ -107,6 +108,8 @@ class EngineConfig:
             optional["engine_id"] = engine_id
         if timeout := os.environ.get("CALLBACK_TIMEOUT"):
             optional["callback_timeout"] = float(timeout)
+        if rate := os.environ.get("MAX_REQUESTS_PER_SECOND"):
+            optional["max_requests_per_second"] = float(rate) or None
         if latency := os.environ.get("ACTION_LATENCY"):
             optional["action_latency"] = parse_latency(latency)
         return cls(

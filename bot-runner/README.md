@@ -130,6 +130,7 @@ retried, so a Redis outage never holds up a bot.
 | `BOT_TOKENS_DIR` | Directory with one token file per account ID |
 | `ENGINE_ID` | Optional; selects the command stream |
 | `CALLBACK_TIMEOUT` | Optional; seconds a strategy may take per callback (default 1) |
+| `MAX_REQUESTS_PER_SECOND` | Optional; REST requests per second per bot (default 20, `0` unpaced). Operator engines raise it so a maker's cancel-and-requote lands at once |
 | `ACTION_LATENCY` | Optional; milliseconds, `MIN-MAX` or one value: each bot waits a random time in this range before sending an event's orders and cancels (operator engines; unset sends them at once) |
 | `MARKET_BOOK_STREAM`, `MARKET_TRADES_STREAM` | Optional, together; Redis streams of another venue's book and trades (the `data` service's `hyperliquid_ob_snapshot_fast` and `hyperliquid_trades`). Strategies then see that market while it is fresh and the exchange's own otherwise |
 | `MARKET_SOURCE` | Optional; names that venue in `ctx.market_source` (default `hyperliquid`) |
