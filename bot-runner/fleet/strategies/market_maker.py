@@ -95,7 +95,9 @@ class FleetMarketMaker(BaseStrategy):
         return None
 
     def on_order(self, order, ctx):
-        return None
+        # A fill or a confirmed quote: re-place a taken level at once rather
+        # than at the next followed book (~0.5 s) or timer.
+        return self.refresh(ctx)
 
     def refresh(self, ctx):
         if ctx.pending or (ctx.market_source == "exchange" and not self.on_exchange):

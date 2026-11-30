@@ -199,6 +199,10 @@ def test_a_filled_quote_is_replaced_and_the_rest_stays(tmp_path):
     # The ask was taken; the price has not moved. Only the ask is placed again.
     actions = mm.on_ob_change(b, ctx(b, orders=[bid], position="-0.01"))
     assert shape(actions) == [(Side.SELL, ask.limit_price, ask.quantity)]
+    # It reacts to the fill itself, not only to the next book.
+    filled = replace(ask, status=OrderStatus.FILLED, remaining_quantity=D("0"))
+    on_fill = mm.on_order(filled, ctx(b, orders=[bid], position="-0.01"))
+    assert shape(on_fill) == shape(actions)
     again = [bid, replace(resting_quotes(actions)[0], order_id="n0")]
     assert mm.on_ob_change(b, ctx(b, orders=again, position="-0.01")) is None
 
