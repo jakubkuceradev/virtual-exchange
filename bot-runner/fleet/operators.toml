@@ -189,3 +189,68 @@ name = "tk-15"
 account_id = "tk-15"
 strategy = "strategies/taker.py"
 params = { mode = "mean_reversion", fast_seconds = 8, slow_seconds = 60, entry_bps = 10, exit_bps = 1, size = "0.03", max_position = "0.3", slippage_bps = 15, cooldown_seconds = 2 }
+
+# Market makers priced off QCX-EUR's own book (others' quotes, not their own),
+# so they react to what participants and other bots do on this exchange.
+
+[[bots]]
+name = "qm-01"
+account_id = "qm-01"
+strategy = "strategies/market_maker.py"
+params = { reference = "exchange", half_spread_bps = 2, levels = 1, size = "0.02", skew_bps_per_btc = 30, max_position = "0.3", requote_bps = 1, max_quote_age = 10, fair = "mid" }
+
+[[bots]]
+name = "qm-02"
+account_id = "qm-02"
+strategy = "strategies/market_maker.py"
+params = { reference = "exchange", half_spread_bps = 3, levels = 1, size = "0.01", skew_bps_per_btc = 20, max_position = "0.3", requote_bps = 1, max_quote_age = 15, fair = "microprice" }
+
+[[bots]]
+name = "qm-03"
+account_id = "qm-03"
+strategy = "strategies/market_maker.py"
+params = { reference = "exchange", half_spread_bps = 4, levels = 1, size = "0.03", skew_bps_per_btc = 30, max_position = "0.5", requote_bps = 2, max_quote_age = 20, fair = "mid" }
+
+[[bots]]
+name = "qm-04"
+account_id = "qm-04"
+strategy = "strategies/market_maker.py"
+params = { reference = "exchange", half_spread_bps = 5, levels = 1, size = "0.02", skew_bps_per_btc = 10, max_position = "0.5", requote_bps = 2, max_quote_age = 10, fair = "microprice" }
+
+[[bots]]
+name = "qm-05"
+account_id = "qm-05"
+strategy = "strategies/market_maker.py"
+params = { reference = "exchange", half_spread_bps = 6, levels = 1, size = "0.04", skew_bps_per_btc = 20, max_position = "0.4", requote_bps = 2, max_quote_age = 20, fair = "mid" }
+
+# Copiers: repeat a random share of Hyperliquid's trades, sized to QCX's book.
+
+[[bots]]
+name = "cp-01"
+account_id = "cp-01"
+strategy = "strategies/copier.py"
+params = { probability = 0.05, size_ratio = "1", max_size = "0.02", max_position = "0.2", slippage_bps = 5, book_share = "0.3" }
+
+[[bots]]
+name = "cp-02"
+account_id = "cp-02"
+strategy = "strategies/copier.py"
+params = { probability = 0.1, size_ratio = "0.5", max_size = "0.01", max_position = "0.1", slippage_bps = 3, book_share = "0.2" }
+
+[[bots]]
+name = "cp-03"
+account_id = "cp-03"
+strategy = "strategies/copier.py"
+params = { probability = 0.15, size_ratio = "1", max_size = "0.03", max_position = "0.3", slippage_bps = 8, book_share = "0.4" }
+
+[[bots]]
+name = "cp-04"
+account_id = "cp-04"
+strategy = "strategies/copier.py"
+params = { probability = 0.2, size_ratio = "0.3", max_size = "0.01", max_position = "0.15", slippage_bps = 5, book_share = "0.25" }
+
+[[bots]]
+name = "cp-05"
+account_id = "cp-05"
+strategy = "strategies/copier.py"
+params = { probability = 0.3, size_ratio = "2", max_size = "0.02", max_position = "0.2", slippage_bps = 10, book_share = "0.3" }

@@ -20,6 +20,12 @@ REDIS_URL = os.getenv("REDIS_URL", "redis://127.0.0.1:6379/0")
 REDIS_PASSWORD_FILE = os.getenv("REDIS_PASSWORD_FILE")
 #: Roughly how many entries each Redis stream keeps.
 STREAM_MAXLEN = 10_000
+#: Seconds between two trades written to Redis: Hyperliquid sends trades in
+#: batches, and spacing them out reads like a continuous tape.
+TRADE_SPACING = 0.2
+#: Trades waiting to be written, at most (10 s at TRADE_SPACING); when a burst
+#: overflows it, the oldest are dropped so the tape never falls far behind.
+TRADE_BACKLOG = 50
 #: Touched after every record written, for the container health check.
 HEARTBEAT_FILE = os.getenv("DATA_HEARTBEAT_FILE")
 

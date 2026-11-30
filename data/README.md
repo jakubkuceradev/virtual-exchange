@@ -6,7 +6,7 @@ follow an external market ([wiki](../wiki/hyperliquid-market-data.md)).
 | Stream | Record (msgpack, field `data`) |
 | --- | --- |
 | `hyperliquid_ob_snapshot_fast` | the 20-level book rebuilt from `l2` diffs and checked against `l2Book`, about every 0.5 s: `{coin, time, bids: {px: sz}, asks: {px: sz}}`, best price first |
-| `hyperliquid_trades` | one entry per trade: `{side, px, sz, hash, tid, time}`; `side` is the aggressor's (`B` bought, `A` sold) |
+| `hyperliquid_trades` | one entry per trade: `{side, px, sz, hash, tid, time}`; `side` is the aggressor's (`B` bought, `A` sold). Trades of a batch are written 0.2 s apart (`TRADE_SPACING`); past 50 waiting the oldest are dropped |
 
 Each stream keeps roughly the newest 10 000 entries. A dropped connection is
 retried with backoff (2 s doubling to 30 s); the new connection starts from a

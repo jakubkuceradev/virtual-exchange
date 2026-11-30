@@ -92,7 +92,8 @@ A strategy subclasses `BaseStrategy`, implements `on_ob_change(book, ctx)`,
 `on_fill`, `on_timer`, `on_reject`), and returns `Place`, `Cancel`,
 `CancelAll`, a list of them, or `None`. `Context` is a frozen snapshot:
 instrument, book, open orders, pending (accepted, unconfirmed) orders, balances,
-account ID, time and `market_source`. Callbacks are synchronous.
+account ID, time, `market_source`, and `exchange_book`, this exchange's own
+book even while `book` shows a followed market. Callbacks are synchronous.
 
 # External market data
 
@@ -218,6 +219,11 @@ one-shot launcher run whenever the application starts. It writes a start
 command per bot (run ID `fleet:<name>`, one account per bot) with the bot's
 parameters appended to the strategy source as `PARAMS`, and stops fleet bots
 no longer in the file; identical repeated starts are ignored by the engine.
+Decided 2026-11-30: 5 makers (`qm-*`) price off QCX-EUR's own book, leaving
+out their own quotes, so they react to participants; 5 copiers (`cp-*`)
+repeat random Hyperliquid trades on QCX-EUR, each copy sized to QCX-EUR's book
+(at most a share of the volume within its limit) because Hyperliquid's trades
+are far larger than this book can absorb.
 The first fleet is 15 market makers and 15 directional takers on QCX-EUR,
 following Hyperliquid with parameters generated once and edited by hand
 (`bot-runner/README.md`). Decided 2026-11-29: the market should show a

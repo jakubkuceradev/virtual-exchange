@@ -53,7 +53,12 @@ Hyperliquid with backoff (2 s doubling to 30 s, reset once a connection
 delivered data; a new connection starts from a fresh `l2` snapshot), and trims
 each stream to roughly 10,000 entries. `data` runs the rebuilt book
 (`hyperliquid_ob_snapshot_fast`) and trades (`hyperliquid_trades`); the 5-level
-`OrderBookSnapshotStream` exists but is not run. Consumers: operator bot
+`OrderBookSnapshotStream` exists but is not run. Decided 2026-11-30: trades
+arrive in batches, so they are written at least 0.2 s apart for a continuous
+tape (`time` keeps Hyperliquid's execution time); at most 50 wait, beyond
+which the oldest are dropped. Measured 2026-11-29/30 before that change: a
+book entry every ~0.54 s (p10 0.44, p90 0.62), trades at 1.7-10 per second in
+bursts. Consumers: operator bot
 engines, which follow this market ([external market data](/bot-runner.md)).
 
 # Open questions

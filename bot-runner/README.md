@@ -25,7 +25,9 @@ class Bot(BaseStrategy):
 Callbacks return a `Place`, `Cancel` or `CancelAll`, a list of them, or `None`.
 Optional callbacks: `on_start`, `on_fill`, `on_timer` (set `timer_interval`)
 and `on_reject`. Every callback gets a read-only `Context`: `book`,
-`open_orders`, `pending`, `balances`, `instrument`, `account_id` and `now`.
+`open_orders`, `pending`, `balances`, `instrument`, `account_id`, `now`,
+`market_source`, and `exchange_book` (this exchange's own book, also while
+`book` shows a followed market).
 
 ## Layers
 
@@ -160,6 +162,16 @@ name another). Both trade only while following
 Hyperliquid; on the exchange's own book the makers leave their quotes and the
 takers pause. Makers quoting in bps show one level each and the three
 tick-tight makers two, so the book stays about 18 levels deep a side.
+
+Two more groups trade QCX-EUR: 5 makers `qm-01`..`qm-05` on the same strategy
+with `reference = "exchange"`, priced off QCX-EUR's own book (others' quotes,
+not their own) and quoting whichever market the engine follows; and 5
+copiers `cp-01`..`cp-05` (`fleet/strategies/copier.py`), which repeat each
+Hyperliquid trade with probability `probability` as an immediate-or-cancel
+order on the aggressor's side. A copy is sized to QCX-EUR's book, not the
+followed trade: at most `book_share` of the volume resting within its limit
+price and `max_size`, skipped when that is under `min_size` or would pass
+`max_position`.
 
 ## Checks
 
