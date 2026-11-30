@@ -190,14 +190,43 @@ def test_the_maker_replaces_its_quotes_in_one_go_after_the_price_moves(tmp_path)
     assert mm.on_ob_change(big, ctx(big, source="exchange")) is None
 
 
-def test_the_maker_requotes_as_soon_as_a_quote_is_filled(tmp_path):
-    mm = strategy("market_maker.py", tmp_path, half_spread_bps=10, levels=1)
+def test_a_filled_quote_is_replaced_and_the_rest_stays(tmp_path):
+    mm = strategy(
+        "market_maker.py", tmp_path, half_spread_bps=10, levels=1, skew_bps_per_btc=0
+    )
     b = book("59990", "60010")
     bid, ask = resting_quotes(mm.on_ob_change(b, ctx(b)))
-    # The ask was taken; the price has not moved and the quotes are fresh.
+    # The ask was taken; the price has not moved. Only the ask is placed again.
     actions = mm.on_ob_change(b, ctx(b, orders=[bid], position="-0.01"))
-    assert actions[0] == Cancel(bid.order_id)
-    assert [o.side for o in actions[1:]] == [Side.BUY, Side.SELL]
+    assert shape(actions) == [(Side.SELL, ask.limit_price, ask.quantity)]
+    again = [bid, replace(resting_quotes(actions)[0], order_id="n0")]
+    assert mm.on_ob_change(b, ctx(b, orders=again, position="-0.01")) is None
+
+
+def test_a_small_move_shifts_only_the_edge_of_a_tick_ladder(tmp_path):
+    mm = strategy(
+        "market_maker.py",
+        tmp_path,
+        half_spread_ticks=1,
+        level_step_ticks=1,
+        levels=3,
+        skew_bps_per_btc=0,
+        requote_bps=0,
+    )
+    b = book("59990", "60010")  # fair 60000.00: bids 59999.9-.7, asks 60000.1-.3
+    quoted = resting_quotes(mm.on_ob_change(b, ctx(b)))
+    up = book("59990.1", "60010.1")  # fair one tick higher
+    actions = mm.on_ob_change(up, ctx(up, orders=quoted))
+    by_price = {o.limit_price: o.order_id for o in quoted}
+    # The lowest bid and lowest ask go; one bid and one ask arrive above.
+    assert set(actions[:2]) == {
+        Cancel(by_price[D("59999.7")]),
+        Cancel(by_price[D("60000.1")]),
+    }
+    assert shape(actions[2:]) == [
+        (Side.BUY, D("60000.0"), D("0.01")),
+        (Side.SELL, D("60000.4"), D("0.01")),
+    ]
 
 
 def test_the_microprice_leans_toward_the_thinner_side(tmp_path):
