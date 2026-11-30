@@ -136,6 +136,27 @@ def test_levels_can_step_in_ticks(tmp_path):
     ]
 
 
+def test_quotes_never_reach_another_makers_quote(tmp_path):
+    mm = strategy(
+        "market_maker.py",
+        tmp_path,
+        half_spread_ticks=1,
+        level_step_ticks=1,
+        levels=2,
+        skew_bps_per_btc=0,
+    )
+    followed = book("59990", "60010")  # fair 60000.00: bid 59999.9, ask 60000.1
+    # Another maker still asks 59999.5 and bids 59999.2 on this exchange.
+    exchange = book("59999.2", "59999.5")
+    quotes = mm.on_ob_change(followed, ctx(followed, exchange=exchange))
+    assert [(o.side, o.price) for o in quotes] == [
+        (Side.BUY, D("59999.4")),  # a tick behind their ask, ladder kept
+        (Side.SELL, D("60000.1")),
+        (Side.BUY, D("59999.3")),
+        (Side.SELL, D("60000.2")),
+    ]
+
+
 def test_inventory_skews_the_quotes_and_a_full_position_stops_buying(tmp_path):
     mm = strategy(
         "market_maker.py",
@@ -146,8 +167,9 @@ def test_inventory_skews_the_quotes_and_a_full_position_stops_buying(tmp_path):
         max_position="0.5",
     )
     b = book("59990", "60010")
-    # 0.2 BTC long moves the centre 20 bps down, to 59880.
-    long = mm.on_ob_change(b, ctx(b, position="0.2"))
+    # 0.2 BTC long moves the centre 20 bps down, to 59880 (an empty book here:
+    # nothing on this exchange to stay behind).
+    long = mm.on_ob_change(b, ctx(b, position="0.2", exchange=Book()))
     assert [o.price for o in long] == [D("59820.1"), D("59939.9")]
     full = strategy("market_maker.py", tmp_path, levels=1, max_position="0.5")
     assert [o.side for o in full.on_ob_change(b, ctx(b, position="0.5"))] == [Side.SELL]
