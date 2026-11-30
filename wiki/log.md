@@ -2,7 +2,7 @@
 
 ## 2026-11-30
 
-* **Spread control**: Fleet makers requote in one action list (cancels then places) and as soon as a quote is filled, instead of cancelling, waiting and quoting with an empty book in between. A start command may override the engine's action latency (`action_latency_ms`); the tick-tight makers `mm-04`, `mm-10`, `mm-13` use 10-60 ms, quote three levels a tick apart (`level_step_ticks`) and hold up to 0.5 BTC. Before: spread median 99 ticks, 18% of samples at 1-2 ticks.
+* **Spread control**: Fleet makers requote incrementally in one action list (keep quotes at a wanted price, cancel the rest, place what is missing), also on their own fills, and quote post-only (held a tick behind others' quotes, re-evaluated until free), after tick-tight makers were trading with each other. A start command may override the engine's action latency (`action_latency_ms`); `mm-04`, `mm-10`, `mm-13` use 10-60 ms, three levels a tick apart of 0.05-0.2 BTC, `requote_bps = 0`, 1 BTC limit. Engines take `MAX_REQUESTS_PER_SECOND` (operators: 100). Spread median 99 -> 4 ticks; 1-2 ticks 18% -> ~45% of the time; >30 ticks still 10-25%. Open: the 0.1 EUR tick (~0.017 bps) against Hyperliquid's moves.
 
 * **Price cap for fleet takers and copiers**: They skip a trade while QCX-EUR's best price on the side they would take is more than `max_deviation_bps` (default 50) from Hyperliquid's mid, and a copy's limit stays in that band, after fleet bots bought a participant bot's seed-price ask at 100.5 with the market near 58,300.
 
