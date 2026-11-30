@@ -123,7 +123,9 @@ come from the exchange.
 # Session event loop
 
 - Events run one at a time; each event's actions execute in order (REST, paced
-  to 20 requests/s by default) before the next event. A reader task drains the
+  to 20 requests/s by default) before the next event. With an action latency
+  (engine `ACTION_LATENCY`) the session first waits a random time in that
+  range; events arriving meanwhile queue and reach the strategy afterwards. A reader task drains the
   socket into a local queue, so a slow strategy never makes the exchange drop
   the connection.
 - Messages received together form a batch; book updates in a batch produce one
@@ -220,7 +222,12 @@ The first fleet is 15 market makers and 15 directional takers on QCX-EUR,
 following Hyperliquid with parameters generated once and edited by hand
 (`bot-runner/README.md`). Decided 2026-11-29: the market should show a
 1-2 tick spread like a liquid venue, so a few makers quote a spread in this
-exchange's ticks (`half_spread_ticks`) and the rest in basis points for depth. Accounts are unlimited-funding operator accounts, so
+exchange's ticks (`half_spread_ticks`) and the rest in basis points for depth.
+Decided 2026-11-30: the book should not be overly deep, so bps makers quote one
+level and tick-tight makers two (about 18 levels a side, down from 34), and
+operator bots react with a small random latency (the operators engine's
+`ACTION_LATENCY`, between the strategy's decision and its orders reaching the
+exchange) rather than instantly; participants' engines have none. Accounts are unlimited-funding operator accounts, so
 the bots are excluded from rankings. Managing operator bots from the website
 registry (admin role) remains planned; the fleet file is the source until then.
 

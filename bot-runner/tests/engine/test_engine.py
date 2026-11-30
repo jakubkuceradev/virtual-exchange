@@ -18,6 +18,7 @@ from bot_runner.engine import (
     StrategySource,
     parse_command,
 )
+from bot_runner.engine.config import parse_latency
 from bot_runner.session import CredentialError, StaticToken
 from bot_runner.transport import StreamRejected
 
@@ -357,6 +358,20 @@ def test_redis_password_comes_from_a_file(tmp_path):
         EngineConfig(
             "http://x", "redis://x", redis_password_file=tmp_path / "missing"
         ).redis_password()
+
+
+def test_action_latency_is_read_in_milliseconds(monkeypatch):
+    monkeypatch.setenv("EXCHANGE_URL", "http://x")
+    monkeypatch.setenv("REDIS_URL", "redis://x")
+    monkeypatch.setenv("BOT_TOKENS_DIR", "tokens")
+    assert EngineConfig.from_env().session("b", None).action_latency is None
+    monkeypatch.setenv("ACTION_LATENCY", "20-150")
+    config = EngineConfig.from_env()
+    assert config.session("b", None).action_latency == (0.02, 0.15)
+    assert parse_latency("50") == (0.05, 0.05)
+    for bad in ("fast", "150-20", "-5"):
+        with pytest.raises(ValueError, match="ACTION_LATENCY"):
+            parse_latency(bad)
 
 
 def test_the_engine_touches_its_heartbeat_file_while_running(tmp_path):

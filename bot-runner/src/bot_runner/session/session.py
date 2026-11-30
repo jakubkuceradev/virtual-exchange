@@ -17,6 +17,7 @@ Lifecycle of one connection:
 
 Events run one at a time; each event's actions execute in order before the
 next event, so the state a strategy saw never changes underneath its actions.
+With ``SessionConfig.action_latency`` the actions wait a random time first.
 """
 
 import asyncio
@@ -447,7 +448,11 @@ class Session:
     # ---- Actions -----------------------------------------------------------
 
     async def _dispatch(self, event: Event) -> None:
-        for action in await self.host.call(event, self.context()):
+        actions = await self.host.call(event, self.context())
+        if actions and self.config.action_latency is not None:
+            # Events queue meanwhile, so the next callback sees what arrived.
+            await asyncio.sleep(random.uniform(*self.config.action_latency))
+        for action in actions:
             await self._execute(action)
 
     async def _execute(self, action: Action) -> None:

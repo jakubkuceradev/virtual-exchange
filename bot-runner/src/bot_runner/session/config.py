@@ -18,6 +18,16 @@ class SessionConfig:
     max_requests_per_second: float | None = 20.0
     #: Cancel every open order when the session stops.
     cancel_on_exit: bool = True
+    #: Seconds (min, max): before sending an event's actions to the exchange,
+    #: wait a uniformly random time in this range, like a bot on a slower
+    #: link. None sends them at once.
+    action_latency: tuple[float, float] | None = None
+
+    def __post_init__(self) -> None:
+        if self.action_latency is not None:
+            low, high = self.action_latency
+            if not 0 <= low <= high:
+                raise ValueError("action_latency needs 0 <= min <= max")
 
     @property
     def ws_url(self) -> str:

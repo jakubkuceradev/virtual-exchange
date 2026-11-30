@@ -125,6 +125,7 @@ retried, so a Redis outage never holds up a bot.
 | `BOT_TOKENS_DIR` | Directory with one token file per account ID |
 | `ENGINE_ID` | Optional; selects the command stream |
 | `CALLBACK_TIMEOUT` | Optional; seconds a strategy may take per callback (default 1) |
+| `ACTION_LATENCY` | Optional; milliseconds, `MIN-MAX` or one value: each bot waits a random time in this range before sending an event's orders and cancels (operator engines; unset sends them at once) |
 | `MARKET_BOOK_STREAM`, `MARKET_TRADES_STREAM` | Optional, together; Redis streams of another venue's book and trades (the `data` service's `hyperliquid_ob_snapshot_fast` and `hyperliquid_trades`). Strategies then see that market while it is fresh and the exchange's own otherwise |
 | `MARKET_SOURCE` | Optional; names that venue in `ctx.market_source` (default `hyperliquid`) |
 | `ENGINE_HEARTBEAT_FILE` | Optional; touched every 5 s while the engine runs (the image sets it and checks it for health) |
@@ -157,7 +158,8 @@ cooldown), each on its own unlimited-funding account (`mm-01`..`mm-15`,
 `tk-01`..`tk-15`) on QCX-EUR (the file's `instrument_id`; a bot entry may
 name another). Both trade only while following
 Hyperliquid; on the exchange's own book the makers leave their quotes and the
-takers pause.
+takers pause. Makers quoting in bps show one level each and the three
+tick-tight makers two, so the book stays about 18 levels deep a side.
 
 ## Checks
 
