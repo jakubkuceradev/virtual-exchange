@@ -65,6 +65,9 @@ services:
       # out, so the fleet's reactions to a book update spread into a steady
       # flow instead of a burst every ~0.5 s.
       ACTION_LATENCY: "100-1500"
+      # Trusted operator bots: a maker's cancel-and-requote (up to 12 requests)
+      # lands in ~0.1 s instead of ~0.6 s at the default 20/s.
+      MAX_REQUESTS_PER_SECOND: "100"
     volumes:
       - ./.secrets/bot-tokens:/run/bot-tokens:ro
     secrets: [redis-operators-password]
