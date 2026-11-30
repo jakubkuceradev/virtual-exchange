@@ -155,6 +155,19 @@ def test_quotes_never_reach_another_makers_quote(tmp_path):
         (Side.BUY, D("59999.3")),
         (Side.SELL, D("60000.2")),
     ]
+    # Their ask goes while the followed price stays: the bids move back up.
+    resting = resting_quotes(quotes)
+    gone = book("59999.2", "60010")
+    actions = mm.on_ob_change(followed, ctx(followed, exchange=gone, orders=resting))
+    placed = [a for a in actions if isinstance(a, Place)]
+    assert [o.price for o in placed] == [D("59999.9"), D("59999.8")]
+    held = [replace(o, order_id=f"h{i}") for i, o in enumerate(resting_quotes(placed))]
+    kept = [o for o in resting if o.side is Side.SELL]
+    # Back where it wants to be: nothing more to do until the price moves.
+    assert (
+        mm.on_ob_change(followed, ctx(followed, exchange=gone, orders=kept + held))
+        is None
+    )
 
 
 def test_inventory_skews_the_quotes_and_a_full_position_stops_buying(tmp_path):

@@ -77,6 +77,9 @@ class FleetMarketMaker(BaseStrategy):
         #: Client IDs of the latest quotes, and orders already asked to cancel.
         self.quote_ids: set[str] = set()
         self.cancelled: set[str] = set()
+        #: The last ladder was shifted behind someone else's quote; it is
+        #: re-evaluated on every refresh until it no longer is.
+        self.held_back = False
 
     def fair_price(self, ctx) -> Decimal | None:
         if self.on_exchange:
@@ -115,7 +118,7 @@ class FleetMarketMaker(BaseStrategy):
         live = [o for o in ctx.open_orders.values() if o.order_id not in self.cancelled]
         current = [o for o in live if o.client_order_id in self.quote_ids]
         complete = len(current) == len(self.quote_ids) == len(live)
-        if complete and not self.stale(fair, ctx):
+        if complete and not self.held_back and not self.stale(fair, ctx):
             return None
         # Keep what is already where it should be; cancel the rest, then place
         # what is missing.
@@ -170,16 +173,19 @@ class FleetMarketMaker(BaseStrategy):
                     (ctx.instrument.align_price(center + distance, Side.SELL), size)
                 )
         # Post-only: stay a tick behind others' best quote on the other side.
+        self.held_back = False
         other_ask = others_best(ctx.exchange_book.asks, ctx, Side.SELL)
         if bids and other_ask is not None:
             excess = bids[0][0] - (other_ask.price - tick)
             if excess > 0:
                 bids = [(price - excess, size) for price, size in bids]
+                self.held_back = True
         other_bid = others_best(ctx.exchange_book.bids, ctx, Side.BUY)
         if asks and other_bid is not None:
             excess = (other_bid.price + tick) - asks[0][0]
             if excess > 0:
                 asks = [(price + excess, size) for price, size in asks]
+                self.held_back = True
         orders = []
         for level in range(max(len(bids), len(asks))):
             if level < len(bids):
