@@ -28,6 +28,7 @@ DEFAULTS = {
     # Instead, in ticks of this exchange: 1 quotes a 1-2 tick spread.
     "half_spread_ticks": None,
     "level_step_bps": 3,  # extra distance for each further level
+    "level_step_ticks": None,  # instead, in ticks of this exchange
     "levels": 2,
     "size": "0.01",  # BTC at the first level
     "size_step": "0",  # extra BTC for each further level
@@ -52,6 +53,8 @@ class FleetMarketMaker(BaseStrategy):
         ticks = p["half_spread_ticks"]
         self.half_spread_ticks = None if ticks is None else Decimal(str(ticks))
         self.level_step = Decimal(str(p["level_step_bps"])) * BPS
+        step_ticks = p["level_step_ticks"]
+        self.level_step_ticks = None if step_ticks is None else Decimal(str(step_ticks))
         self.levels = int(p["levels"])
         self.size = Decimal(str(p["size"]))
         self.size_step = Decimal(str(p["size_step"]))
@@ -121,15 +124,18 @@ class FleetMarketMaker(BaseStrategy):
     def quote(self, fair: Decimal, ctx):
         position = ctx.balances.position
         center = fair * (1 - self.skew * position)  # long: quote lower to sell
+        tick = ctx.instrument.price_increment
         if self.half_spread_ticks is None:
             inner = center * self.half_spread
         else:
             # Half a tick less: rounding outwards to the tick adds up to one.
-            tick = ctx.instrument.price_increment
             inner = (self.half_spread_ticks - Decimal("0.5")) * tick
         orders = []
         for level in range(self.levels):
-            distance = inner + center * self.level_step * level
+            if self.level_step_ticks is None:
+                distance = inner + center * self.level_step * level
+            else:
+                distance = inner + self.level_step_ticks * tick * level
             size = ctx.instrument.align_quantity(self.size + self.size_step * level)
             if size <= 0:
                 continue

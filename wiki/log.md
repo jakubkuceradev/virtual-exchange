@@ -2,6 +2,8 @@
 
 ## 2026-11-30
 
+* **Spread control**: Fleet makers requote in one action list (cancels then places) and as soon as a quote is filled, instead of cancelling, waiting and quoting with an empty book in between. A start command may override the engine's action latency (`action_latency_ms`); the tick-tight makers `mm-04`, `mm-10`, `mm-13` use 10-60 ms, quote three levels a tick apart (`level_step_ticks`) and hold up to 0.5 BTC. Before: spread median 99 ticks, 18% of samples at 1-2 ticks.
+
 * **Price cap for fleet takers and copiers**: They skip a trade while QCX-EUR's best price on the side they would take is more than `max_deviation_bps` (default 50) from Hyperliquid's mid, and a copy's limit stays in that band, after fleet bots bought a participant bot's seed-price ask at 100.5 with the market near 58,300.
 
 * **Paced trades, QCX makers and copiers**: The data service writes a batch's trades 0.2 s apart (backlog capped at 50, oldest dropped); measured before it, the book updated every ~0.54 s and trades came 1.7-10/s in bursts. `Context.exchange_book` shows this exchange's own book beside a followed one. The fleet adds 5 makers priced off QCX-EUR's own book (`reference = "exchange"`) and 5 copiers repeating random Hyperliquid trades, each copy capped to a share of QCX-EUR's volume within its limit. The dev stack's operators engine now waits 100-1500 ms (was 20-150 ms) so the fleet trades steadily rather than in a burst after each book update; `dev/secrets.sh` creates the 10 new accounts.

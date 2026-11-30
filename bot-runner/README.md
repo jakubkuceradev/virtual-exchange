@@ -92,6 +92,9 @@ The engine reads the Redis stream `bot-runner:<ENGINE_ID>:commands` (default
 {"type": "stop", "bot_run_id": "r1"}
 ```
 
+- `instrument_id` and `action_latency_ms` (`[min, max]` milliseconds, replacing
+  the engine's `ACTION_LATENCY` for this bot) are optional; the backend sends
+  neither latency nor anything else that speeds a participant's bot up.
 - On start the engine reads the whole stream and runs the bots whose latest
   command is a start; afterwards it applies new entries in order.
 - A repeated identical start is ignored; a start with different code, account or
@@ -160,8 +163,13 @@ cooldown), each on its own unlimited-funding account (`mm-01`..`mm-15`,
 `tk-01`..`tk-15`) on QCX-EUR (the file's `instrument_id`; a bot entry may
 name another). Both trade only while following
 Hyperliquid; on the exchange's own book the makers leave their quotes and the
-takers pause. Makers quoting in bps show one level each and the three
-tick-tight makers two, so the book stays about 18 levels deep a side.
+takers pause. Makers quoting in bps show one level each. The three
+tick-tight makers (`mm-04`, `mm-10`, `mm-13`) hold the spread: three levels a
+tick apart (`level_step_ticks`), a 0.5 BTC position limit, and their own
+`action_latency_ms = [10, 60]` instead of the engine's 100-1500 ms. A maker
+requotes when the fair price moves, its quotes age, or one is filled, by
+cancelling and placing in one go, so its quotes never leave the book while
+cancels confirm.
 
 Two more groups trade QCX-EUR: 5 makers `qm-01`..`qm-05` on the same strategy
 with `reference = "exchange"`, priced off QCX-EUR's own book (others' quotes,

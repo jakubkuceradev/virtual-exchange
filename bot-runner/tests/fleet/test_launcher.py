@@ -32,6 +32,9 @@ def test_the_fleet_has_its_makers_takers_and_copiers_that_all_load(tmp_path):
         cls = load_strategy_class(command.strategy.source, tmp_path)
         cls()
         assert vars(__import__(cls.__module__))["PARAMS"] == bot.params
+    fast = {b.name: b.start_command().get("action_latency_ms") for b in fleet.bots}
+    # Only the tick-tight makers react faster than the engine's latency.
+    assert {n for n, latency in fast.items() if latency} == {"mm-04", "mm-10", "mm-13"}
 
 
 def commands(entries) -> list[dict]:

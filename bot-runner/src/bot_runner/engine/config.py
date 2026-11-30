@@ -46,7 +46,13 @@ class EngineConfig:
     def stream_key(self) -> str:
         return f"bot-runner:{self.engine_id}:commands"
 
-    def session(self, name: str, instrument_id: str | None) -> SessionConfig:
+    def session(
+        self,
+        name: str,
+        instrument_id: str | None,
+        action_latency: tuple[float, float] | None = None,
+    ) -> SessionConfig:
+        """Settings for one bot; ``action_latency`` overrides the engine's."""
         return SessionConfig(
             self.exchange_url,
             instrument_id,
@@ -54,7 +60,9 @@ class EngineConfig:
             request_timeout=self.request_timeout,
             max_requests_per_second=self.max_requests_per_second,
             cancel_on_exit=self.cancel_on_exit,
-            action_latency=self.action_latency,
+            action_latency=(
+                self.action_latency if action_latency is None else action_latency
+            ),
         )
 
     def redis_password(self) -> str | None:

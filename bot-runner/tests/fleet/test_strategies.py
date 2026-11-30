@@ -116,6 +116,26 @@ def test_a_spread_in_ticks_quotes_one_or_two_ticks_wide(tmp_path):
     assert [o.price for o in quotes] == [D("60000.0"), D("60000.1")]
 
 
+def test_levels_can_step_in_ticks(tmp_path):
+    mm = strategy(
+        "market_maker.py",
+        tmp_path,
+        half_spread_ticks=1,
+        level_step_ticks=1,
+        levels=3,
+        skew_bps_per_btc=0,
+    )
+    b = book("59990", "60010")  # fair 60000.00
+    assert [o.price for o in mm.on_ob_change(b, ctx(b))] == [
+        D("59999.9"),
+        D("60000.1"),
+        D("59999.8"),
+        D("60000.2"),
+        D("59999.7"),
+        D("60000.3"),
+    ]
+
+
 def test_inventory_skews_the_quotes_and_a_full_position_stops_buying(tmp_path):
     mm = strategy(
         "market_maker.py",
