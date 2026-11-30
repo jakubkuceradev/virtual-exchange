@@ -1,6 +1,7 @@
 """A session against a fake exchange: a real WebSocket server and mocked REST."""
 
 import asyncio
+import time
 from decimal import Decimal
 
 import httpx2
@@ -46,11 +47,12 @@ async def until(predicate, timeout=5.0):
             await asyncio.sleep(0.01)
 
 
-def session_for(fake, port, strategy, cancel_on_exit=False):
+def session_for(fake, port, strategy, cancel_on_exit=False, action_latency=None):
     config = SessionConfig(
         f"http://127.0.0.1:{port}",
         max_requests_per_second=None,
         cancel_on_exit=cancel_on_exit,
+        action_latency=action_latency,
     )
     transport = httpx2.MockTransport(fake.handle)
     return Session(
@@ -58,11 +60,11 @@ def session_for(fake, port, strategy, cancel_on_exit=False):
     )
 
 
-async def drive(fake, strategy, scenario, cancel_on_exit=False):
+async def drive(fake, strategy, scenario, cancel_on_exit=False, action_latency=None):
     """Run a session against the fake while ``scenario(session)`` drives it."""
     async with serve(fake.ws, "127.0.0.1", 0) as server:
         port = server.sockets[0].getsockname()[1]
-        session = session_for(fake, port, strategy, cancel_on_exit)
+        session = session_for(fake, port, strategy, cancel_on_exit, action_latency)
         runner = asyncio.create_task(session.run_async())
         try:
             await scenario(session)
@@ -109,6 +111,22 @@ def test_sync_callbacks_and_actions():
     ]
     assert session.balances.cash == Decimal("1000")
     assert session.balances.position == Decimal("2")
+
+
+def test_actions_wait_out_the_action_latency():
+    fake = FakeExchange()
+    place = Place(Side.BUY, Decimal("99.5"), Decimal("1"))
+    strategy = Recorder(start_actions=[place])
+
+    async def scenario(session):
+        await until(lambda: strategy.events)  # on_start returned the order
+        decided = time.monotonic()
+        await until(lambda: fake.posts)
+        assert time.monotonic() - decided >= 0.25
+
+    asyncio.run(drive(fake, strategy, scenario, action_latency=(0.3, 0.3)))
+    with pytest.raises(ValueError, match="min <= max"):
+        SessionConfig("http://x", action_latency=(0.2, 0.1))
 
 
 def test_orders_on_other_instruments_are_not_the_sessions():

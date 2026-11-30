@@ -38,6 +38,9 @@ class EngineConfig:
     request_timeout: float = 10.0
     max_requests_per_second: float | None = 20.0
     cancel_on_exit: bool = True
+    #: Seconds (min, max) each session waits, at random, before sending an
+    #: event's actions; for operator bots, so they do not react instantly.
+    action_latency: tuple[float, float] | None = None
 
     @property
     def stream_key(self) -> str:
@@ -51,6 +54,7 @@ class EngineConfig:
             request_timeout=self.request_timeout,
             max_requests_per_second=self.max_requests_per_second,
             cancel_on_exit=self.cancel_on_exit,
+            action_latency=self.action_latency,
         )
 
     def redis_password(self) -> str | None:
@@ -69,8 +73,9 @@ class EngineConfig:
     @classmethod
     def from_env(cls) -> EngineConfig:
         """EXCHANGE_URL, REDIS_URL, BOT_TOKENS_DIR; optional REDIS_PASSWORD_FILE,
-        ENGINE_ID, ENGINE_HEARTBEAT_FILE, CALLBACK_TIMEOUT (seconds), and
-        MARKET_BOOK_STREAM with MARKET_TRADES_STREAM and MARKET_SOURCE."""
+        ENGINE_ID, ENGINE_HEARTBEAT_FILE, CALLBACK_TIMEOUT (seconds),
+        ACTION_LATENCY (milliseconds), and MARKET_BOOK_STREAM with
+        MARKET_TRADES_STREAM and MARKET_SOURCE."""
         redis_url = os.environ.get("REDIS_URL")
         if not redis_url:
             raise ValueError("REDIS_URL is not set")
@@ -94,6 +99,22 @@ class EngineConfig:
             optional["engine_id"] = engine_id
         if timeout := os.environ.get("CALLBACK_TIMEOUT"):
             optional["callback_timeout"] = float(timeout)
+        if latency := os.environ.get("ACTION_LATENCY"):
+            optional["action_latency"] = parse_latency(latency)
         return cls(
             exchange_url_from_env(), redis_url, tokens_dir=Path(tokens), **optional
         )
+
+
+def parse_latency(text: str) -> tuple[float, float]:
+    """``"20-150"`` or ``"50"`` milliseconds as (min, max) seconds."""
+    low, _, high = text.partition("-")
+    try:
+        bounds = (float(low) / 1000, float(high or low) / 1000)
+    except ValueError:
+        raise ValueError(
+            f"ACTION_LATENCY must be MIN-MAX or MS milliseconds, not {text!r}"
+        ) from None
+    if not 0 <= bounds[0] <= bounds[1]:
+        raise ValueError(f"ACTION_LATENCY needs 0 <= min <= max, not {text!r}")
+    return bounds
