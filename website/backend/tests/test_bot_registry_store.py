@@ -142,15 +142,57 @@ def test_a_version_1_store_is_upgraded_by_migrate_store(tmp_path, capsys):
     database.close()
 
 
-def test_a_start_on_another_instrument_starts_the_bot_again(bots):
+def test_moving_or_restarting_a_stopping_bot_waits_for_stop(bots):
     bot = register(bots)
     started = bots.request_start(bot.bot_id, "QC-EUR", NOW)
     bots.record_status(started.run_id, BotStatus.RUNNING, None, NOW)
     same = bots.request_start(bot.bot_id, "QC-EUR", LATER)
     assert (same.status, same.instrument_id) == (BotStatus.RUNNING, "QC-EUR")
+    with pytest.raises(AccountBusy):
+        bots.request_start(bot.bot_id, "QCX-EUR", LATER)
+
+    bots.request_stop(bot.bot_id, LATER)
+    with pytest.raises(AccountBusy):
+        bots.request_start(bot.bot_id, "QC-EUR", LATER)
+
+    assert bots.record_status(started.run_id, BotStatus.STOPPED, None, LATER)
     moved = bots.request_start(bot.bot_id, "QCX-EUR", LATER)
     assert (moved.status, moved.instrument_id) == (BotStatus.STARTING, "QCX-EUR")
     assert moved.run_id != started.run_id
+
+
+def test_v4_to_v5_migration_backfills_run_id_for_active_bots(tmp_path):
+    from pqc_website.data_access.schema import (
+        BOT_INSTRUMENTS,
+        BOT_REGISTRY_TABLES,
+        MARKS_PER_INSTRUMENT,
+    )
+
+    path = Database.path(tmp_path)
+    old = sqlite3.connect(path, autocommit=True)
+    old.executescript(
+        f"{COMPETITION_TABLES}{BOT_REGISTRY_TABLES}{BOT_INSTRUMENTS}"
+        f"{MARKS_PER_INSTRUMENT}\nPRAGMA user_version = 4;"
+    )
+    old.execute(
+        "INSERT INTO bots (id, account_id, name, script_path, script_sha256, "
+        "created_at, desired, status, instrument_id) "
+        "VALUES (7, 'alice', 'maker', 'strategies/a.py', 'aa', 1, 'running', 'running', 'QC-EUR')"
+    )
+    old.close()
+
+    assert admin(["--state-dir", str(tmp_path), "migrate-store"]) == 0
+    database = Database.open(tmp_path)
+    store = BotRegistryStore(database)
+    bot = store.get(7)
+    assert bot.run_id == "7"
+    # Idempotent start and stop/status reports continue to work on the migrated bot.
+    assert store.request_start(7, "QC-EUR", LATER).run_id == "7"
+    stopping = store.request_stop(7, LATER)
+    assert stopping.run_id == "7"
+    assert store.record_status("7", BotStatus.STOPPED, None, LATER)
+    assert store.get(7).status is BotStatus.STOPPED
+    database.close()
 
 
 def test_deleted_bot_id_is_never_reused(bots):

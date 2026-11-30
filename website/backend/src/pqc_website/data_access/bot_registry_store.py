@@ -179,8 +179,9 @@ class BotRegistryStore:
         """Record that the user wants the bot running on an instrument.
 
         The caller then sends the start command. A bot already starting or
-        running on that instrument is returned unchanged; on another
-        instrument it starts again there.
+        running on that instrument is returned unchanged; starting it on
+        another instrument or while it is still stopping is refused until it
+        has stopped so the previous run cannot be orphaned.
         """
         with self._db.transaction() as tx:
             bot = Bot.load(tx, bot_id)
@@ -190,6 +191,10 @@ class BotRegistryStore:
                 and bot.instrument_id == instrument_id
             ):
                 return bot
+            if bot.status is BotStatus.STOPPING or (
+                bot.desired is Desired.RUNNING and bot.status in _ALIVE
+            ):
+                raise AccountBusy(f"Account {bot.account_id} already has a bot running")
             run_id = f"{bot_id}:{uuid.uuid4().hex}"
             try:
                 tx.execute(

@@ -83,6 +83,7 @@ BOT_RUN_IDS = """
 -- current run without wall-clock comparison or deleted-id collisions, and
 -- block starting another bot while one is still stopping.
 ALTER TABLE bots ADD COLUMN run_id TEXT;
+UPDATE bots SET run_id = CAST(id AS TEXT) WHERE status IS NOT NULL;
 DROP INDEX bots_one_running_per_account;
 CREATE UNIQUE INDEX bots_one_running_per_account
     ON bots (account_id) WHERE desired = 'running' OR status = 'stopping';

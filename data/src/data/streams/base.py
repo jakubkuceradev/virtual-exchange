@@ -71,6 +71,7 @@ class BaseStream:
         self.encoder = msgspec.msgpack.Encoder()
         self.redis: Redis = redis_client()
         self.received = 0  # messages on the current connection
+        self.sunk = 0  # records written to Redis on the current connection
 
     def process(self, data: Any) -> list[dict]:
         """Turn the ``data`` of one channel message into records to sink.
